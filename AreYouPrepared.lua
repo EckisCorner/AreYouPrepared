@@ -771,6 +771,54 @@ function RowMenu(entry, keepPos)
     ShowContextMenu(keepPos or nil, m)
 end
 
+-- Equipment sets (Blizzard Equipment Manager): add all pieces of a set to the current list
+local function AddEquipmentSetItems(setID, setName)
+    local list = CurrentList()
+    if not list then Print("Create a list first."); return end
+    local ids = C_EquipmentSet.GetItemIDs(setID) or {}
+    local want, order = {}, {}
+    for _, id in pairs(ids) do
+        if type(id) == "number" and id > 0 then
+            if not want[id] then order[#order + 1] = id end
+            want[id] = (want[id] or 0) + 1   -- two identical rings or trinkets need 2
+        end
+    end
+    local added, already = 0, 0
+    for _, id in ipairs(order) do
+        local found
+        for _, e in ipairs(list.items) do
+            if e.id == id or tContains(e.subs or {}, id) then found = e; break end
+        end
+        if found then
+            already = already + 1
+            if found.need < want[id] then found.need = want[id] end
+        else
+            list.items[#list.items + 1] = { id = id, need = want[id] }
+            added = added + 1
+        end
+    end
+    Print(("Added %d item(s) from set '%s' to %s%s."):format(added, setName or "?", DB.current,
+        already > 0 and (" (%d already listed)"):format(already) or ""))
+    Refresh()
+end
+local function ChooseEquipmentSet()
+    if not (C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs) then
+        Print("This client has no equipment manager.")
+        return
+    end
+    local setIDs = C_EquipmentSet.GetEquipmentSetIDs() or {}
+    if #setIDs == 0 then Print("You have no equipment sets. Create one in the character window first."); return end
+    local m = { { "|cffffd100Add equipment set to " .. tostring(DB.current) .. "|r" } }
+    for _, setID in ipairs(setIDs) do
+        local name, icon = C_EquipmentSet.GetEquipmentSetInfo(setID)
+        if name then
+            local label = icon and ("|T" .. icon .. ":14|t " .. name) or name
+            m[#m + 1] = { label, function() AddEquipmentSetItems(setID, name) end }
+        end
+    end
+    ShowContextMenu(nil, m)
+end
+
 local function CreateRow(i)
     -- Child of the list area so rows always sit above it and receive clicks
     -- (as siblings, the mouse-enabled list area could swallow row clicks).
@@ -1598,6 +1646,7 @@ local function CreateMainFrame()
             menu.footer = {}
             local entries = {
                 { "+ New list...", function() frame.NewList() end },
+                { "Add equipment set...", function() ChooseEquipmentSet() end },
                 { "Import list...", function() frame.ImportLists() end },
                 { "Export shown list(s)...", function() frame.ExportLists() end },
             }

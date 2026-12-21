@@ -20,6 +20,7 @@ Keep checklists of everything you want to carry (flasks, food, potions, reagents
 Use the add row under the list:
 - **Drop** an item from your bags on the field, **shift-click** an item, or **type** its name or ID.
 - Set the quantity and press **Add**.
+- **Equipment sets:** dropdown > **Add equipment set...** adds every piece of a set (from the Equipment Manager) to the current list.
 - Change the **Need** number in any row at any time. Hover a row and click **×** to remove it.
 
 Columns: **Have** (bags), **Need**, **Bank**, **Alts** (if you use Alts Forever), **Cost** of what's missing (TSM or Auctionator). Click a header to sort, drag it to reorder, drag the divider to resize.
