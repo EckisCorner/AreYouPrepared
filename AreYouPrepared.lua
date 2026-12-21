@@ -2630,11 +2630,21 @@ local function ItemSpellID(id)
     elseif GetItemSpell then _, sid = GetItemSpell(id) end
     return sid
 end
+-- End time of the main-hand enchant, snapshotted when a cast starts, so learning
+-- only calls an item "weapon" if it really renewed the enchant (eating food or
+-- drinking a potion while an oil is on the weapon must not count).
+local function MainHandEnd()
+    local hasMH, mhExp = GetWeaponEnchantInfo()
+    if not hasMH then return 0 end
+    return GetTime() + (mhExp or 0) / 1000
+end
+local mhSnapshot
 local function LearnFromCast(spellID)
     for _, e in ipairs(CombinedItems()) do
         for _, id in ipairs(GroupIDs(e)) do
             local known = (DB.buffItems and DB.buffItems[id] ~= nil) or KNOWN_BUFF_ITEMS[id]
             if not known and ItemSpellID(id) == spellID then
+                local before = mhSnapshot
                 C_Timer.After(1.5, function()
                     local kind
                     if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
@@ -2644,9 +2654,9 @@ local function LearnFromCast(spellID)
                         end)
                         if ok and long then kind = true end
                     end
-                    if not kind then
+                    if not kind and before then
                         local hasMH, mhExp = GetWeaponEnchantInfo()
-                        if hasMH and (mhExp or 0) >= 590000 then kind = "weapon" end
+                        if hasMH and (mhExp or 0) >= 590000 and MainHandEnd() > before + 120 then kind = "weapon" end
                     end
                     if kind then
                         DB.buffItems = DB.buffItems or {}
@@ -2728,8 +2738,16 @@ bbEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 bbEv:RegisterUnitEvent("UNIT_AURA", "player")
 bbEv:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
 bbEv:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+bbEv:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
+bbEv:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+bbEv:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
 local bbQueued = false
 bbEv:SetScript("OnEvent", function(_, event, _, _, spellID)
+    if event == "UNIT_SPELLCAST_SENT" or event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+        local ok, e = pcall(MainHandEnd)
+        mhSnapshot = ok and e or nil
+        return
+    end
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         if DB and type(spellID) == "number" then pcall(LearnFromCast, spellID) end
         return
@@ -3230,6 +3248,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             DB.lists = { ["Raid"] = { items = {} }, ["Adventuring"] = { items = {} } }
             DB.current = "Raid"
         end
+        if DB.buffItems and (DB.learnVer or 0) < 2 then
+            for id, kind in pairs(DB.buffItems) do
+                if kind == "weapon" then DB.buffItems[id] = nil end
+            end
+        end
+        DB.learnVer = 2
         CreateMainFrame()
         EnsureCurrent()
         DB.tracker = DB.tracker or {}
