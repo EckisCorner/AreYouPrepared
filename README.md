@@ -1,6 +1,20 @@
-# Are You Prepared? – Quick Start
+# Are You Prepared?
 
-Keep checklists of everything you want to carry (flasks, food, potions, reagents, repair bots...) and see at a glance if you're ready.
+Never show up to a raid without your flasks again. Make checklists of everything you want to carry (flasks, food, potions, reagents, repair bots...), see at a glance what's missing, and restock quickly from your bank, vendors, the mailbox or the auction house.
+
+Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com/projects/1891846) or from the [GitHub releases](https://github.com/EckisCorner/AreYouPrepared/releases).
+
+## Features
+- **Checklists** with the amount you need of each item. View several lists combined.
+- **Sidebar and folders:** keep your lists in folders and sort them by drag and drop.
+- **Clear status:** green check = enough in your bags, yellow check = your bank and alts have the rest, red cross = still short.
+- **Quick restocking** at the bank, vendor, mailbox and auction house.
+- **Tracker:** a small, movable window that shows only what you still need.
+- **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff. Click it to use the item.
+- **Alternatives:** mark items as interchangeable, so their stock counts together.
+- **Equipment sets:** add a whole gear set to a list.
+- **Sharing:** export and import lists as a text string.
+- **Optional:** Alts Forever shows what your alts carry, TSM or Auctionator show the cost of what's missing.
 
 ## Install
 1. Unzip and copy the `AreYouPrepared` folder to
@@ -14,7 +28,7 @@ Keep checklists of everything you want to carry (flasks, food, potions, reagents
 - Pick a list in the **sidebar** on the left of the window (starts with *Raid* and *Adventuring*). The icon at the top left of the title bar (or a click on the list name) shows or hides the sidebar; drag its right edge to change its width.
 - **+ New list...** at the bottom of the sidebar creates one. Right-click a list to **rename** or **delete** it.
 - Tick the checkbox next to several lists to view them combined.
-- **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. Lists made from an equipment set go to *Gear* automatically.
+- **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. An empty list you fill with *Add equipment set...* moves into a *Gear* folder.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 
 ## Status
@@ -60,3 +74,6 @@ Under the tracker, an icon appears for each flask, elixir, buff food, scroll or 
 | `/ayp <list name>` | Print that list's status to chat (handy in a macro) |
 
 Right-click the minimap icon to toggle **Missing only**.
+
+## Feedback
+Found a bug or have an idea? Open an [issue](https://github.com/EckisCorner/AreYouPrepared/issues) or leave a comment on CurseForge.
