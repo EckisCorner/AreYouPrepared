@@ -700,7 +700,7 @@ local ctx
 local function ShowContextMenu(anchor, entries)
     if not ctx then
         ctx = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-        ctx:SetFrameStrata("DIALOG")
+        ctx:SetFrameStrata("FULLSCREEN_DIALOG")
         ctx:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         ctx:SetBackdropColor(0.06, 0.06, 0.07, 0.97)
         ctx:SetBackdropBorderColor(0, 0, 0, 1)
@@ -784,6 +784,7 @@ local function AddEquipmentSetItems(setID, setName)
         end
     end
     local added, already = 0, 0
+    if #list.items == 0 and not list.group then list.group = "Gear" end   -- a list made from a set is gear
     for _, id in ipairs(order) do
         local found
         for _, e in ipairs(list.items) do
@@ -1096,15 +1097,22 @@ local function ContentHeight(n)
     return TOP_SPACE + math.max(3, n) * ROW_H + 24 + BOTTOM_SPACE
 end
 
+-- width taken by the list sidebar inside the window (0 when it is closed)
+local function SideInset()
+    if frame and frame.menu and frame.menu:IsShown() then return (DB.sideWidth or 180) + 1 end
+    return 0
+end
+
 local function ApplyBounds()
     local _, delX = ColOffsets()
-    local minW = math.max(MIN_W, delX + 22 + 24 + 4 + 14)   -- delete button + scrollbar + margins
+    local inset = SideInset()
+    local minW = math.max(MIN_W, delX + 22 + 24 + 4 + 14) + inset   -- delete button + scrollbar + margins
     local maxH = frame.maxH or MAX_H
     frame.autoSizing = true
     if frame.SetResizeBounds then
-        frame:SetResizeBounds(minW, MIN_H, MAX_W, maxH)
+        frame:SetResizeBounds(minW, MIN_H, MAX_W + inset, maxH)
     elseif frame.SetMinResize then
-        frame:SetMinResize(minW, MIN_H); frame:SetMaxResize(MAX_W, maxH)
+        frame:SetMinResize(minW, MIN_H); frame:SetMaxResize(MAX_W + inset, maxH)
     end
     if frame:GetWidth() < minW then frame:SetWidth(minW) end
     frame.autoSizing = false
@@ -1281,8 +1289,6 @@ function Refresh(layoutOnly)
     local sel = SelectedNames()
     frame.dd:SetText(#sel > 0 and table.concat(sel, " + ") or "|cff888888(no list - create one here)|r")
     if frame.menu:IsShown() then frame.BuildMenu() end
-    frame.renameBtn:SetEnabled(#sel == 1)
-    frame.deleteBtn:SetEnabled(#sel == 1)
 
     local items = CombinedItems()
 
@@ -1446,7 +1452,7 @@ local function CreateMainFrame()
     end
     frame:SetScript("OnSizeChanged", function(self, w, h)
         if not self.autoSizing then
-            DB.width = math.floor(w + 0.5)
+            DB.width = math.floor(w - SideInset() + 0.5)
             -- dragged to full content height = "grow with the list"
             DB.height = (self.maxH and h >= self.maxH - 1) and MAX_H or math.floor(h + 0.5)
         end
@@ -1483,7 +1489,6 @@ local function CreateMainFrame()
     Skin("CloseButton", frame.CloseButton)
 
     function frame.NewList()
-        frame.menu:Hide()
         ShowPrompt("Name of the new list:", "", true, function(name)
             if DB.lists[name] then Print("A list named '" .. name .. "' already exists."); return end
             DB.lists[name] = { items = {} }
@@ -1549,99 +1554,529 @@ local function CreateMainFrame()
     end
 
     -- List selector: dropdown button + self-made menu
-    frame.dd = MakeButton(frame, "", 180)
-    frame.dd:SetPoint("TOPLEFT", 14, -32)
-    local fsDD = frame.dd:GetFontString()
-    fsDD:ClearAllPoints()
-    fsDD:SetPoint("LEFT", 8, 0)
-    fsDD:SetPoint("RIGHT", -20, 0)
-    fsDD:SetJustifyH("LEFT")
-    fsDD:SetWordWrap(false)
-    local arrowHolder = CreateFrame("Frame", nil, frame.dd)   -- own frame so the EUI button skin leaves it alone
-    arrowHolder:SetAllPoints()
-    arrowHolder:SetFrameLevel(frame.dd:GetFrameLevel() + 2)
-    local arrow = arrowHolder:CreateTexture(nil, "OVERLAY")
-    arrow:SetSize(12, 12)
-    arrow:SetPoint("RIGHT", -6, 0)
-    arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+    -- current list name as a plain heading (click = show/hide the sidebar)
+    frame.dd = CreateFrame("Button", nil, frame)
+    frame.dd:SetSize(180, 22)
+    frame.dd.text = FS(frame.dd, "GameFontNormalLarge")
+    frame.dd.text:SetPoint("LEFT", 0, 0)
+    frame.dd.text:SetPoint("RIGHT", 0, 0)
+    frame.dd.text:SetJustifyH("LEFT")
+    frame.dd.text:SetWordWrap(false)
+    function frame.dd:SetText(t) self.text:SetText(t) end
+    function frame.dd:GetText() return self.text:GetText() end
+
+    -- sidebar toggle in the title bar: small "window with side pane" icon
+    local sb = CreateFrame("Button", nil, frame)
+    frame.sideBtn = sb
+    sb:SetSize(20, 18)
+    sb:SetPoint("TOPLEFT", 6, -3)
+    sb:SetFrameLevel(frame:GetFrameLevel() + 10)
+    sb.lines = {}
+    local function line(p1, x1, y1, p2, x2, y2)
+        local t = sb:CreateTexture(nil, "ARTWORK")
+        t:SetPoint(p1, sb, "CENTER", x1, y1)
+        t:SetPoint(p2, sb, "CENTER", x2, y2)
+        sb.lines[#sb.lines + 1] = t
+        return t
+    end
+    line("TOPLEFT", -7, 6, "BOTTOMRIGHT", 7, 5)     -- top
+    line("TOPLEFT", -7, -5, "BOTTOMRIGHT", 7, -6)   -- bottom
+    line("TOPLEFT", -7, 6, "BOTTOMRIGHT", -6, -6)   -- left
+    line("TOPLEFT", 6, 6, "BOTTOMRIGHT", 7, -6)     -- right
+    sb.pane = line("TOPLEFT", -6, 5, "BOTTOMRIGHT", -2, -5)
+    function sb.Paint(hover)
+        local a = hover and 1 or 0.7
+        for _, t in ipairs(sb.lines) do t:SetColorTexture(a, a, a, 1) end
+        if frame.menu and frame.menu:IsShown() then sb.pane:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 1)
+        else sb.pane:SetColorTexture(a, a, a, 0.25) end
+    end
+    sb:SetScript("OnEnter", function(self)
+        sb.Paint(true)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+        GameTooltip:AddLine(frame.menu:IsShown() and "Hide the lists" or "Show the lists")
+        GameTooltip:Show()
+    end)
+    sb:SetScript("OnLeave", function() sb.Paint(false); GameTooltip_Hide() end)
 
     local menu = CreateFrame("Frame", nil, frame, "BackdropTemplate")
     frame.menu = menu
-    menu:SetPoint("TOPLEFT", frame.dd, "BOTTOMLEFT", 0, -2)
-    menu:SetWidth(180)
-    menu:SetFrameStrata("DIALOG")
-    menu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-    menu:SetBackdropColor(0.06, 0.06, 0.07, 0.97)
-    menu:SetBackdropBorderColor(0, 0, 0, 1)
-    menu:EnableMouse(true)
+    -- bookmark-style sidebar docked to the left edge of the window
+    -- bookmark-style sidebar inside the window, under the title bar
+    menu:SetPoint("TOPLEFT", 1, -24)
+    menu:SetPoint("BOTTOMLEFT", 1, 1)
+    menu:SetWidth(DB.sideWidth or 180)
+    menu:SetFrameLevel(frame:GetFrameLevel() + 5)
     menu:Hide()
-    Skin("Panel", menu)
-    menu.items = {}
-    function frame.BuildMenu()
-        local names = SortedListNames()
-        for i, name in ipairs(names) do
-            local b = menu.items[i]
-            if not b then
-                b = CreateFrame("Button", nil, menu)
-                b:SetHeight(20)
-                b:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 20)
-                b:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 20)
-                b:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
-                b:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
-                b.sel = b:CreateTexture(nil, "BACKGROUND")
-                b.sel:SetAllPoints()
-                b.sel:SetColorTexture(1, 1, 1, 0.12)
-                -- checkbox: add/remove this list to the combined view (menu stays open)
-                b.check = CreateFrame("Button", nil, b, "BackdropTemplate")
-                b.check:SetSize(12, 12)
-                b.check:SetPoint("LEFT", 6, 0)
-                b.check:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-                b.check:SetBackdropColor(0, 0, 0, 0.5)
-                b.check:SetBackdropBorderColor(1, 1, 1, 0.35)
-                b.check.mark = b.check:CreateTexture(nil, "OVERLAY")
-                b.check.mark:SetPoint("TOPLEFT", 2, -2)
-                b.check.mark:SetPoint("BOTTOMRIGHT", -2, 2)
-                b.check.mark:SetColorTexture(0.30, 0.85, 0.39, 1)
-                b.check:SetScript("OnClick", function()
-                    local name = b.listName
-                    if DB.selected[name] then
-                        if #SelectedNames() > 1 then   -- keep at least one list selected
-                            DB.selected[name] = nil
-                            if DB.current == name then DB.current = SelectedNames()[1] end
-                        end
-                    else
-                        DB.selected[name] = true
-                    end
-                    offset = 0
-                    Refresh()
-                end)
-                b.check:SetScript("OnEnter", function(self)
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:AddLine("Show together with the other ticked lists")
-                    GameTooltip:Show()
-                end)
-                b.check:SetScript("OnLeave", GameTooltip_Hide)
-                b.label = FS(b, "GameFontHighlightSmall")
-                b.label:SetPoint("LEFT", 24, 0)
-                b.label:SetPoint("RIGHT", -8, 0)
-                b.label:SetJustifyH("LEFT")
-                -- clicking the name shows only this list
-                b:SetScript("OnClick", function(self)
-                    SelectOnly(self.listName)
-                    offset = 0
-                    menu:Hide()
-                    Refresh()
-                end)
-                menu.items[i] = b
+    menu:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    menu:SetBackdropColor(1, 1, 1, 0.025)   -- same window background, only a hint lighter
+    menu:SetBackdropBorderColor(0, 0, 0, 0)
+    menu:EnableMouse(true)
+    menu.divider = menu:CreateTexture(nil, "BORDER")
+    menu.divider:SetColorTexture(1, 1, 1, 0.10)
+    menu.divider:SetWidth(1)
+    menu.divider:SetPoint("TOPRIGHT", 1, 0)
+    menu.divider:SetPoint("BOTTOMRIGHT", 1, 0)
+    -- drag the left edge to change the width
+    local edge = CreateFrame("Frame", nil, menu)
+    edge:SetPoint("TOPRIGHT", 4, 0)
+    edge:SetPoint("BOTTOMRIGHT", 4, 0)
+    edge:SetWidth(6)
+    edge:SetFrameLevel(menu:GetFrameLevel() + 20)
+    edge:EnableMouse(true)
+    edge.hl = edge:CreateTexture(nil, "OVERLAY")
+    edge.hl:SetPoint("TOP"); edge.hl:SetPoint("BOTTOM")
+    edge.hl:SetWidth(2)
+    edge.hl:SetColorTexture(0.30, 0.85, 0.75, 0.8)
+    edge.hl:Hide()
+    edge:SetScript("OnEnter", function() edge.hl:Show() end)
+    edge:SetScript("OnLeave", function() if not edge.startX then edge.hl:Hide() end end)
+    edge:SetScript("OnMouseDown", function()
+        PinTopLeft()
+        edge.startX = GetCursorPosition() / menu:GetEffectiveScale()
+        edge.startW = menu:GetWidth()
+        edge:SetScript("OnUpdate", function()
+            local x = GetCursorPosition() / menu:GetEffectiveScale()
+            local w = math.floor(math.max(120, math.min(360, edge.startW + x - edge.startX)) + 0.5)
+            local old = DB.sideWidth or 180
+            if w ~= old then
+                DB.sideWidth = w
+                menu:SetWidth(w)
+                frame.autoSizing = true
+                frame:SetWidth(frame:GetWidth() + w - old)
+                frame.autoSizing = false
+                ApplyBounds()
+                frame.LayoutInset()
             end
-            b.listName = name
-            b.label:SetText(name .. "  |cff888888(" .. #DB.lists[name].items .. ")|r")
-            local on = DB.selected[name] and true or false
-            b.sel:SetShown(on)
-            b.check.mark:SetShown(on)
-            b:Show()
+        end)
+    end)
+    edge:SetScript("OnMouseUp", function()
+        edge:SetScript("OnUpdate", nil)
+        edge.startX = nil
+        if not edge:IsMouseOver() then edge.hl:Hide() end
+    end)
+    -- content left of the window moves right by the sidebar width
+    function frame.LayoutInset()
+        local x = SideInset()
+        frame.dd:ClearAllPoints(); frame.dd:SetPoint("TOPLEFT", 14 + x, -32)
+        if frame.listArea then
+            frame.listArea:ClearAllPoints()
+            frame.listArea:SetPoint("TOPLEFT", 12 + x, -76)
+            frame.listArea:SetPoint("BOTTOMRIGHT", -12, 48)
+            frame.scrollInfo:ClearAllPoints(); frame.scrollInfo:SetPoint("BOTTOMLEFT", 16 + x, 18)
+            frame.actionLine:ClearAllPoints()
+            frame.actionLine:SetPoint("BOTTOMLEFT", 12 + x, 42)
+            frame.actionLine:SetPoint("BOTTOMRIGHT", -12, 42)
         end
-        for i = #names + 1, #menu.items do menu.items[i]:Hide() end
+    end
+    function frame.SetSidebar(open, initial)
+        local old = SideInset()
+        DB.sidebarClosed = not open or nil
+        menu:SetShown(open)
+        local new = SideInset()
+        if new ~= old then
+            if not initial then PinTopLeft() end
+            frame.autoSizing = true
+            frame:SetWidth(frame:GetWidth() + new - old)
+            frame.autoSizing = false
+            ApplyBounds()
+        end
+        frame.LayoutInset()
+        sb.Paint(false)
+        if open and DB.selected then frame.BuildMenu() end
+    end
+    sb:SetScript("OnClick", function() frame.SetSidebar(not menu:IsShown()) end)
+    menu.items, menu.headers = {}, {}
+    local MENU_ROWS = 15   -- recomputed from the sidebar height
+    menu.scroll = 0
+    local function ListButton(i)
+        local b = menu.items[i]
+        if b then return b end
+        b = CreateFrame("Button", nil, menu)
+        b:SetHeight(20)
+        b:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
+        b:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+        b.sel = b:CreateTexture(nil, "BACKGROUND")
+        b.sel:SetAllPoints()
+        b.sel:SetColorTexture(1, 1, 1, 0.12)
+        -- checkbox: add/remove this list to the combined view (menu stays open)
+        b.check = CreateFrame("Button", nil, b, "BackdropTemplate")
+        b.check:SetSize(12, 12)
+        b.check:SetPoint("LEFT", 6, 0)
+        b.check:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        b.check:SetBackdropColor(0, 0, 0, 0.5)
+        b.check:SetBackdropBorderColor(1, 1, 1, 0.35)
+        b.check.mark = b.check:CreateTexture(nil, "OVERLAY")
+        b.check.mark:SetPoint("TOPLEFT", 2, -2)
+        b.check.mark:SetPoint("BOTTOMRIGHT", -2, 2)
+        b.check.mark:SetColorTexture(0.30, 0.85, 0.39, 1)
+        b.check:SetScript("OnClick", function()
+            local name = b.listName
+            if DB.selected[name] then
+                if #SelectedNames() > 1 then   -- keep at least one list selected
+                    DB.selected[name] = nil
+                    if DB.current == name then DB.current = SelectedNames()[1] end
+                end
+            else
+                DB.selected[name] = true
+            end
+            offset = 0
+            Refresh()
+        end)
+        b.check:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine("Show together with the other ticked lists")
+            GameTooltip:Show()
+        end)
+        b.check:SetScript("OnLeave", GameTooltip_Hide)
+        b.label = FS(b, "GameFontHighlightSmall")
+        b.label:SetPoint("LEFT", 24, 0)
+        b.label:SetPoint("RIGHT", -8, 0)
+        b.label:SetJustifyH("LEFT")
+        -- clicking the name shows only this list
+        b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        b:RegisterForDrag("LeftButton")
+        b:SetScript("OnDragStart", function(self) frame.StartMenuDrag("list", self.listName) end)
+        b:SetScript("OnDragStop", function() frame.DropMenuDrag() end)
+        b:SetScript("OnClick", function(self, button)
+            if menu.dragEnded and GetTime() - menu.dragEnded < 0.2 then return end
+            if button == "RightButton" then frame.ListGroupMenu(self.listName); return end
+            SelectOnly(self.listName)
+            offset = 0
+            Refresh()
+        end)
+        menu.items[i] = b
+        return b
+    end
+    local function GroupHeader(i)
+        local h = menu.headers[i]
+        if h then return h end
+        h = CreateFrame("Button", nil, menu)
+        h:SetHeight(20)
+        h:SetHighlightTexture("Interface\\Buttons\\WHITE8x8")
+        h:GetHighlightTexture():SetVertexColor(1, 1, 1, 0.08)
+        -- bookmark-style folder: arrow, folder symbol, name
+        h.arrow = h:CreateTexture(nil, "ARTWORK")
+        h.arrow:SetSize(10, 10)
+        h.arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+        h.arrow:SetVertexColor(0.8, 0.8, 0.8)
+        h.tab = h:CreateTexture(nil, "ARTWORK")
+        h.tab:SetSize(5, 2)
+        h.tab:SetPoint("TOPLEFT", h, "LEFT", 20, 5)
+        h.tab:SetColorTexture(0.85, 0.85, 0.85, 0.9)
+        h.folder = h:CreateTexture(nil, "ARTWORK")
+        h.folder:SetSize(12, 8)
+        h.folder:SetPoint("TOPLEFT", h, "LEFT", 20, 3)
+        h.folder:SetColorTexture(0.85, 0.85, 0.85, 0.9)
+        h.label = FS(h, "GameFontHighlightSmall")
+        h.label:SetPoint("LEFT", 38, 0)
+        h.label:SetPoint("RIGHT", -8, 0)
+        h.label:SetJustifyH("LEFT")
+        h:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        h:RegisterForDrag("LeftButton")
+        h:SetScript("OnDragStart", function(self) frame.StartMenuDrag("group", self.group) end)
+        h:SetScript("OnDragStop", function() frame.DropMenuDrag() end)
+        h:SetScript("OnClick", function(self, button)
+            if menu.dragEnded and GetTime() - menu.dragEnded < 0.2 then return end
+            if button == "RightButton" then frame.FolderMenu(self.group); return end
+            DB.groupCollapsed = DB.groupCollapsed or {}
+            DB.groupCollapsed[self.group] = not DB.groupCollapsed[self.group] or nil
+            frame.BuildMenu()
+        end)
+        menu.headers[i] = h
+        return h
+    end
+    -- Folders: one level, like browser bookmarks. Top level holds folders and loose
+    -- lists in your own order (folder position DB.groupPos[g], loose list .order);
+    -- inside a folder, lists are ordered by their .order.
+    local function ByPos(a, b)
+        if a.pos ~= b.pos then return a.pos < b.pos end
+        return a.name:lower() < b.name:lower()
+    end
+    local function TopLevel()
+        DB.groupPos = DB.groupPos or {}
+        local items, seen = {}, {}
+        for _, name in ipairs(SortedListNames()) do
+            local l = DB.lists[name]
+            if l.group then
+                if not seen[l.group] then
+                    seen[l.group] = true
+                    items[#items + 1] = { kind = "group", name = l.group, pos = DB.groupPos[l.group] or 1e6 }
+                end
+            else
+                items[#items + 1] = { kind = "list", name = name, pos = l.order or 1e6 }
+            end
+        end
+        table.sort(items, ByPos)
+        return items
+    end
+    local function FolderLists(g)
+        local items = {}
+        for _, name in ipairs(SortedListNames()) do
+            local l = DB.lists[name]
+            if l.group == g then items[#items + 1] = { kind = "list", name = name, pos = l.order or 1e6 } end
+        end
+        table.sort(items, ByPos)
+        return items
+    end
+    local function Renumber(seq)
+        for i, e in ipairs(seq) do
+            if e.kind == "group" then DB.groupPos[e.name] = i else DB.lists[e.name].order = i end
+        end
+    end
+    -- Put an entry into a container (folder g, or top level when g is nil),
+    -- before or after the anchor entry, or at the end without one.
+    local function Place(kind, name, g, anchorKind, anchorName, after)
+        if kind == "list" then DB.lists[name].group = g end
+        local seq = g and FolderLists(g) or TopLevel()
+        local out, placed = {}, false
+        for _, e in ipairs(seq) do
+            if not (e.kind == kind and e.name == name) then
+                if not placed and anchorName and e.kind == anchorKind and e.name == anchorName then
+                    if after then out[#out + 1] = e; out[#out + 1] = { kind = kind, name = name }
+                    else out[#out + 1] = { kind = kind, name = name }; out[#out + 1] = e end
+                    placed = true
+                else
+                    out[#out + 1] = e
+                end
+            end
+        end
+        if not placed then out[#out + 1] = { kind = kind, name = name } end
+        Renumber(out)
+    end
+    frame.PlaceList = function(name, g) Place("list", name, g) end
+    local function MenuRows()
+        local rows = {}
+        for _, e in ipairs(TopLevel()) do
+            if e.kind == "list" then
+                rows[#rows + 1] = { list = e.name }
+            else
+                local lists = FolderLists(e.name)
+                rows[#rows + 1] = { group = e.name, count = #lists }
+                if not (DB.groupCollapsed and DB.groupCollapsed[e.name]) then
+                    for _, l in ipairs(lists) do rows[#rows + 1] = { list = l.name, indent = true } end
+                end
+            end
+        end
+        return rows
+    end
+
+    -- Drag & drop inside the dropdown
+    local ghost = CreateFrame("Frame", nil, UIParent)
+    ghost:SetFrameStrata("TOOLTIP")
+    ghost:SetSize(160, 18)
+    ghost.text = FS(ghost, "GameFontHighlightSmall")
+    ghost.text:SetPoint("LEFT", 14, 0)
+    ghost:Hide()
+    local dropLine = menu:CreateTexture(nil, "OVERLAY")
+    dropLine:SetHeight(2)
+    dropLine:SetColorTexture(0.05, 0.82, 0.62, 1)
+    dropLine:Hide()
+    local dropBox = menu:CreateTexture(nil, "OVERLAY")
+    dropBox:SetColorTexture(0.05, 0.82, 0.62, 0.25)
+    dropBox:Hide()
+    local function TargetAt()
+        local top = menu:GetTop()
+        if not top then return end
+        local _, cy = GetCursorPosition()
+        cy = cy / (menu:GetEffectiveScale() or 1)
+        local rel = top - 1 - cy
+        if rel < 0 then return end
+        local idx = math.floor(rel / 20) + 1
+        return idx, (rel - (idx - 1) * 20) / 20
+    end
+    -- what a drop at the cursor would do: { into = folder } or { g, anchorKind, anchorName, after }
+    local function DropTarget()
+        local d = menu.drag
+        local idx, frac = TargetAt()
+        if not (d and idx) then return end
+        local row = menu.rowMap and menu.rowMap[idx]
+        if not row then
+            if idx == (menu.visibleRows or 0) + 1 then return { idx = idx - 1, after = true, top = true } end
+            return
+        end
+        local after = frac >= 0.5
+        if d.kind == "list" then
+            if row.group then
+                -- top edge of a folder: put the list above it; anywhere else: into it
+                if frac < 0.25 then return { idx = idx, after = false, g = nil, anchorKind = "group", anchorName = row.group } end
+                return { idx = idx, into = row.group }
+            end
+            if row.list == d.name then return end
+            return { idx = idx, after = after, g = DB.lists[row.list].group, anchorKind = "list", anchorName = row.list }
+        else
+            if row.group then
+                if row.group == d.name then return end
+                return { idx = idx, after = after, anchorKind = "group", anchorName = row.group }
+            end
+            local lg = DB.lists[row.list].group
+            if lg == d.name then return end
+            if lg then return { idx = idx, after = after, anchorKind = "group", anchorName = lg } end
+            return { idx = idx, after = after, anchorKind = "list", anchorName = row.list }
+        end
+    end
+    local function ShowDropHint(t)
+        dropLine:Hide(); dropBox:Hide()
+        if not t then return end
+        local y = -1 - (t.idx - 1) * 20
+        if t.into then
+            dropBox:ClearAllPoints()
+            dropBox:SetPoint("TOPLEFT", 1, y)
+            dropBox:SetPoint("TOPRIGHT", -1, y)
+            dropBox:SetHeight(20)
+            dropBox:Show()
+        else
+            local ly = t.after and (y - 20) or y
+            dropLine:ClearAllPoints()
+            dropLine:SetPoint("TOPLEFT", 4, ly + 1)
+            dropLine:SetPoint("TOPRIGHT", -4, ly + 1)
+            dropLine:Show()
+        end
+    end
+    local watcher = CreateFrame("Frame", nil, menu)
+    watcher:Hide()
+    watcher:SetScript("OnUpdate", function()
+        local x, y = GetCursorPosition()
+        local sc = UIParent:GetEffectiveScale() or 1
+        ghost:ClearAllPoints()
+        ghost:SetPoint("LEFT", UIParent, "BOTTOMLEFT", x / sc + 8, y / sc)
+        ShowDropHint(DropTarget())
+    end)
+    function frame.StartMenuDrag(kind, name)
+        menu.drag = { kind = kind, name = name }
+        ghost.text:SetText((kind == "group" and "|cffd9d9d9[folder]|r " or "") .. name)
+        ghost:Show()
+        watcher:Show()
+    end
+    function frame.DropMenuDrag()
+        local d = menu.drag
+        if not d then return end
+        local t = DropTarget()
+        menu.drag = nil
+        menu.dragEnded = GetTime()
+        ghost:Hide(); watcher:Hide(); dropLine:Hide(); dropBox:Hide()
+        if t then
+            if t.into then
+                Place("list", d.name, t.into)
+                if DB.groupCollapsed then DB.groupCollapsed[t.into] = nil end
+            elseif t.top then
+                Place(d.kind, d.name, nil)
+            else
+                Place(d.kind, d.name, d.kind == "list" and t.g or nil, t.anchorKind, t.anchorName, t.after)
+            end
+        end
+        frame.BuildMenu()
+    end
+    function frame.FolderMenu(g)
+        ShowContextMenu(nil, {
+            { "|cffffd100Folder '" .. g .. "'|r" },
+            { "Rename folder...", function()
+                ShowPrompt("Rename folder '" .. g .. "' to:", g, true, function(new)
+                    new = strtrim(new or "")
+                    if new == "" or new == g then return end
+                    for _, l in pairs(DB.lists) do if l.group == g then l.group = new end end
+                    DB.groupPos = DB.groupPos or {}
+                    DB.groupPos[new], DB.groupPos[g] = DB.groupPos[g], nil
+                    if DB.groupCollapsed then DB.groupCollapsed[new], DB.groupCollapsed[g] = DB.groupCollapsed[g], nil end
+                end)
+            end },
+            { "Delete folder (keeps its lists)", function()
+                for _, name in ipairs(SortedListNames()) do
+                    if DB.lists[name].group == g then Place("list", name, nil) end
+                end
+                if DB.groupPos then DB.groupPos[g] = nil end
+                if DB.groupCollapsed then DB.groupCollapsed[g] = nil end
+                frame.BuildMenu()
+            end },
+        })
+    end
+    function frame.ListGroups()
+        local seen, out = {}, {}
+        for _, l in pairs(DB.lists) do
+            if l.group and not seen[l.group] then seen[l.group] = true; out[#out + 1] = l.group end
+        end
+        table.sort(out, function(a, b) return a:lower() < b:lower() end)
+        return out
+    end
+    function frame.ListGroupMenu(name)
+        local list = DB.lists[name]
+        if not list then return end
+        local m = { { "|cffffd100Move '" .. name .. "' to folder|r" } }
+        for _, g in ipairs(frame.ListGroups()) do
+            if g ~= list.group then
+                m[#m + 1] = { g, function() frame.PlaceList(name, g); frame.BuildMenu() end }
+            end
+        end
+        m[#m + 1] = { "New folder...", function()
+            ShowPrompt("New folder for '" .. name .. "':", "", true, function(g)
+                g = strtrim(g or "")
+                if g == "" then return end
+                frame.PlaceList(name, g)
+            end)
+        end }
+        if list.group then
+            m[#m + 1] = { "Out of the folder", function() frame.PlaceList(name, nil); frame.BuildMenu() end }
+        end
+        m[#m + 1] = { "|cffffd100List|r" }
+        m[#m + 1] = { "Rename...", function() frame.RenameList(name) end }
+        m[#m + 1] = { "Delete...", function() frame.DeleteList(name) end }
+        ShowContextMenu(nil, m)
+    end
+    menu:EnableMouseWheel(true)
+    menu:SetScript("OnMouseWheel", function(_, delta)
+        menu.scroll = math.max(0, menu.scroll - delta)
+        frame.BuildMenu()
+    end)
+    function frame.BuildMenu()
+        local rows = MenuRows()
+        local avail = (menu:GetHeight() or 0) - 3 - 4 * 20
+        MENU_ROWS = (#rows * 20 <= avail) and #rows or math.max(3, math.floor((avail - 14) / 20))
+        local maxScroll = math.max(0, #rows - MENU_ROWS)
+        menu.scroll = math.min(menu.scroll, maxScroll)
+        local nList, nHead, shown = 0, 0, 0
+        menu.rowMap = {}
+        for r = menu.scroll + 1, math.min(#rows, menu.scroll + MENU_ROWS) do
+            local row = rows[r]
+            menu.rowMap[shown + 1] = row
+            local y = -1 - shown * 20
+            shown = shown + 1
+            if row.group then
+                nHead = nHead + 1
+                local h = GroupHeader(nHead)
+                h.group = row.group
+                local collapsed = DB.groupCollapsed and DB.groupCollapsed[row.group]
+                h.label:SetText(row.group .. "  |cff888888(" .. row.count .. ")|r")
+                if h.arrow.SetRotation then h.arrow:SetRotation(collapsed and (math.pi / 2) or 0) end
+                -- the arrow sits in the upper part of its texture: shift it so it looks centred
+                h.arrow:ClearAllPoints()
+                if collapsed then h.arrow:SetPoint("LEFT", 9, 0) else h.arrow:SetPoint("LEFT", 6, -3) end
+                h:ClearAllPoints()
+                h:SetPoint("TOPLEFT", 1, y)
+                h:SetPoint("TOPRIGHT", -1, y)
+                h:Show()
+            else
+                nList = nList + 1
+                local b = ListButton(nList)
+                local name = row.list
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", 1 + (row.indent and 18 or 0), y)
+                b:SetPoint("TOPRIGHT", -1, y)
+                b.listName = name
+                b.label:SetText(name .. "  |cff888888(" .. #DB.lists[name].items .. ")|r")
+                local on = DB.selected[name] and true or false
+                b.sel:SetShown(on)
+                b.check.mark:SetShown(on)
+                b:Show()
+            end
+        end
+        menu.visibleRows = shown
+        for i = nList + 1, #menu.items do menu.items[i]:Hide() end
+        for i = nHead + 1, #menu.headers do menu.headers[i]:Hide() end
+        if not menu.scrollHint then
+            menu.scrollHint = FS(menu, "GameFontDisableSmall")
+        end
+        menu.scrollHint:ClearAllPoints()
+        menu.scrollHint:SetPoint("TOPRIGHT", -8, -2 - shown * 20)
+        menu.scrollHint:SetText(maxScroll > 0 and ("%d-%d of %d (scroll)"):format(menu.scroll + 1, menu.scroll + shown, #rows) or "")
         if not menu.footer then
             menu.footer = {}
             local entries = {
@@ -1666,16 +2101,14 @@ local function CreateMainFrame()
                 b.label = FS(b, "GameFontNormalSmall")
                 b.label:SetPoint("LEFT", 8, 0)
                 b.label:SetText(def[1])
-                b:SetScript("OnClick", function() menu:Hide(); def[2]() end)
+                b:SetScript("OnClick", function() def[2]() end)
                 menu.footer[i] = b
             end
         end
-        menu:SetHeight(#names * 20 + 2 + #menu.footer * 20 + 1)
     end
-    frame.dd:SetScript("OnClick", function()
-        if menu:IsShown() then menu:Hide() else frame.BuildMenu(); menu:Show() end
-    end)
-    frame:HookScript("OnHide", function() menu:Hide() end)
+    menu:SetScript("OnSizeChanged", function() if menu:IsShown() and frame.ready then frame.BuildMenu() end end)
+    frame.dd:SetScript("OnClick", function() frame.SetSidebar(not menu:IsShown()) end)
+
 
 
     -- "Missing only" toggle next to the dropdown
@@ -1714,30 +2147,29 @@ local function CreateMainFrame()
         GameTooltip_Hide()
     end)
 
-    frame.renameBtn = MakeButton(frame, "Rename", 62)
-    frame.renameBtn:SetPoint("TOPRIGHT", -74, -31)
-    frame.renameBtn:SetScript("OnClick", function()
-        local old = DB.current
+    -- rename / delete a list (from its right-click menu in the sidebar)
+    function frame.RenameList(old)
+        if not DB.lists[old] then return end
         ShowPrompt("Rename list '" .. old .. "' to:", old, true, function(name)
-            if name == old then return end
+            name = strtrim(name or "")
+            if name == "" or name == old then return end
             if DB.lists[name] then Print("A list named '" .. name .. "' already exists."); return end
             DB.lists[name], DB.lists[old] = DB.lists[old], nil
-            SelectOnly(name)
+            if DB.selected[old] then DB.selected[name], DB.selected[old] = true, nil end
+            if DB.current == old then DB.current = name end
             Refresh()
         end)
-    end)
-
-    frame.deleteBtn = MakeButton(frame, "Delete", 58)
-    frame.deleteBtn:SetPoint("LEFT", frame.renameBtn, "RIGHT", 2, 0)
-    frame.deleteBtn:SetScript("OnClick", function()
-        local name = DB.current
+    end
+    function frame.DeleteList(name)
+        if not DB.lists[name] then return end
         ShowPrompt("Delete list '" .. name .. "'?", nil, false, function()
             DB.lists[name] = nil
-            DB.selected = {}
-            DB.current, offset = nil, 0
+            DB.selected[name] = nil
+            if DB.current == name then DB.current = SelectedNames()[1] end
+            offset = 0
             Refresh()
         end)
-    end)
+    end
 
     -- Overall status
 
@@ -2056,6 +2488,7 @@ local function CreateMainFrame()
     frame.LayoutAddRow()
     -- action bar: thin line, then the context buttons (bank / vendor / mail) right-aligned
     local bar = frame:CreateTexture(nil, "ARTWORK")
+    frame.actionLine = bar
     bar:SetColorTexture(1, 1, 1, 0.10)
     bar:SetHeight(1)
     bar:SetPoint("BOTTOMLEFT", 12, 42)
@@ -2073,6 +2506,7 @@ local function CreateMainFrame()
     frame.qtyBox:SetScript("OnTabPressed", function(self) FocusStep(self, IsShiftKeyDown() and -1 or 1) end)
 
     frame:SetScript("OnShow", function() offset = 0; Refresh() end)
+    frame.SetSidebar(not DB.sidebarClosed, true)
     frame:Hide()
     frame.ready = true   -- frame is fully built; Refresh may run from now on
 end

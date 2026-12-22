@@ -11,16 +11,17 @@ Keep checklists of everything you want to carry (flasks, food, potions, reagents
 - Click the **backpack icon** on the minimap, or type `/ayp`.
 
 ## Lists
-- Pick a list from the **dropdown** at the top left (starts with *Raid* and *Adventuring*).
-- **+ New list...** in the dropdown creates one. **Rename** / **Delete** are top right.
+- Pick a list in the **sidebar** on the left of the window (starts with *Raid* and *Adventuring*). The icon at the top left of the title bar (or a click on the list name) shows or hides the sidebar; drag its right edge to change its width.
+- **+ New list...** at the bottom of the sidebar creates one. Right-click a list to **rename** or **delete** it.
 - Tick the checkbox next to several lists to view them combined.
-- **Export / Import** (dropdown footer) lets you share a list as a text string.
+- **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. Lists made from an equipment set go to *Gear* automatically.
+- **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 
 ## Add items
 Use the add row under the list:
 - **Drop** an item from your bags on the field, **shift-click** an item, or **type** its name or ID.
 - Set the quantity and press **Add**.
-- **Equipment sets:** dropdown > **Add equipment set...** adds every piece of a set (from the Equipment Manager) to the current list.
+- **Equipment sets:** sidebar > **Add equipment set...** adds every piece of a set (from the Equipment Manager) to the current list.
 - Change the **Need** number in any row at any time. Hover a row and click **×** to remove it.
 
 Columns: **Have** (bags), **Need**, **Bank**, **Alts** (if you use Alts Forever), **Cost** of what's missing (TSM or Auctionator). Click a header to sort, drag it to reorder, drag the divider to resize.
