@@ -17,6 +17,11 @@ Keep checklists of everything you want to carry (flasks, food, potions, reagents
 - **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. Lists made from an equipment set go to *Gear* automatically.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 
+## Status
+- Green check: you carry enough in your bags.
+- Yellow check: not enough in your bags, but your bank and alts have the rest.
+- Red cross: still short, even counting bank and alts.
+
 ## Add items
 Use the add row under the list:
 - **Drop** an item from your bags on the field, **shift-click** an item, or **type** its name or ID.

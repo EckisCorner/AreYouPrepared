@@ -432,6 +432,14 @@ local function FS(parent, template)
     return fs
 end
 
+-- status icon: green check, yellow check (bank/alts cover it), red cross
+local function SetStatusIcon(tex, state)
+    tex:SetTexture(state == "missing" and "Interface\\RaidFrame\\ReadyCheck-NotReady" or "Interface\\RaidFrame\\ReadyCheck-Ready")
+    local yellow = state == "covered"
+    if tex.SetDesaturated then tex:SetDesaturated(yellow) end
+    if yellow then tex:SetVertexColor(1, 0.82, 0.1) else tex:SetVertexColor(1, 1, 1) end
+end
+
 local function OkColor()
     do return "|cff4cd964" end   -- clear green, independent of the UI accent
 
@@ -1345,10 +1353,13 @@ function Refresh(layoutOnly)
     local maxOffset = math.max(0, #view - ROWS)
     if offset > maxOffset then offset = maxOffset end
 
-    local missing, total, unknown = 0, 0, false
+    local missing, total, unknown, uncovered = 0, 0, false, 0
     for _, entry in ipairs(items) do
         local have, bank = GCount(entry)
-        if have < entry.need then missing = missing + 1 end
+        if have < entry.need then
+            missing = missing + 1
+            if have + bank + GAlts(entry) < entry.need then uncovered = uncovered + 1 end
+        end
         local buy = math.max(0, entry.need - have - bank)
         if buy > 0 then
             local price = (GPrice(entry))
@@ -1375,7 +1386,8 @@ function Refresh(layoutOnly)
     end
     for _, h in ipairs(frame.headers) do h:SetShown(not allStocked) end
     for _, g in ipairs(frame.grips) do g:SetShown(not allStocked) end
-    frame.sumStatus:SetTexture(missing == 0 and "Interface\\RaidFrame\\ReadyCheck-Ready" or "Interface\\RaidFrame\\ReadyCheck-NotReady")
+    -- traffic light: green = in the bags, yellow = covered by bank/alts, red = still short
+    SetStatusIcon(frame.sumStatus, missing == 0 and "ok" or uncovered == 0 and "covered" or "missing")
 
     for i = ROWS + 1, #rows do rows[i]:Hide() end
     for i = 1, ROWS do
@@ -1385,15 +1397,16 @@ function Refresh(layoutOnly)
         r.entry, r.index = entry, idx
         if entry then
             local have, bank = GCount(entry)
+            local alts = GAlts(entry)
             local ok = have >= entry.need
-            r.status:SetTexture(ok and "Interface\\RaidFrame\\ReadyCheck-Ready" or "Interface\\RaidFrame\\ReadyCheck-NotReady")
+            local covered = not ok and have + bank + alts >= entry.need
+            SetStatusIcon(r.status, ok and "ok" or covered and "covered" or "missing")
             local shownID = DisplayID(entry)
             r.icon:SetTexture(GetItemIcon(shownID) or 134400)
             r.name:SetText(ItemName(shownID))
             r.subBadge:SetText(entry.subs and #entry.subs > 0 and ("+" .. #entry.subs) or "")
-            r.count:SetText((ok and OkColor() or "|cffff4d4d") .. have .. "|r")
+            r.count:SetText((ok and OkColor() or covered and "|cffffd100" or "|cffff4d4d") .. have .. "|r")
             r.bank:SetText(bank > 0 and tostring(bank) or "")
-            local alts = GAlts(entry)
             r.alts:SetText(alts > 0 and tostring(alts) or "")
             local buy = math.max(0, entry.need - have - bank)
             if buy > 0 then
