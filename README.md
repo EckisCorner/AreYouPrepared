@@ -8,12 +8,14 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Checklists** with the amount you need of each item. View several lists combined.
 - **Sidebar and folders:** keep your lists in folders and sort them by drag and drop.
 - **Clear status:** green check = enough in your bags, yellow check = your bank and alts have the rest, red cross = still short.
-- **Quick restocking** at the bank, vendor, mailbox and auction house.
+- **Quick restocking** at the bank, vendor, mailbox and auction house. **Restock** at the auction house buys what's missing at the cheapest price, with a confirmation per item that compares it to the usual and the vendor price.
 - **Tracker:** a small, movable window that shows only what you still need.
 - **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff. Click it to use the item.
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
 - **Sharing:** export and import lists as a text string.
+- **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
+- **Per character:** each character keeps its own selection of lists; the lists are shared.
 - **Optional:** Alts Forever shows what your alts carry, TSM or Auctionator show the cost of what's missing.
 
 ## Install
@@ -27,7 +29,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 ## Lists
 - Pick a list in the **sidebar** on the left of the window (starts with *Raid* and *Adventuring*). The icon at the top left of the title bar (or a click on the list name) shows or hides the sidebar; drag its right edge to change its width.
 - **+ New list...** at the bottom of the sidebar creates one. Right-click a list to **rename** or **delete** it.
-- Tick the checkbox next to several lists to view them combined.
+- Tick the checkbox next to several lists to view them combined. Which lists are ticked is saved per character; the lists themselves are shared by all your characters.
 - **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. An empty list you fill with *Add equipment set...* moves into a *Gear* folder.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 
@@ -63,7 +65,13 @@ Under the tracker, an icon appears for each flask, elixir, buff food, scroll or 
 - **Bank open:** **Withdraw** takes what you're missing from the bank, **Deposit** puts list items into the bank.
 - **Vendor open:** **Buy** buys what's missing (if the vendor sells it).
 - **Mailbox open:** **Attach** adds list items to a mail (also works with TSM's mail window).
-- **Auction House open:** click a row to search for that item.
+- **Auction House open:** click a row to search for that item. **Restock** buys what's missing (bank stock counts as covered), one item after the other:
+  - it searches the auction house and picks the cheapest offer, also among an item's alternatives;
+  - a window shows amount, price and how it compares to the usual price (TSM market value, else Auctionator, else what you paid last time);
+  - **Buy** buys it (gear and other non-stackables: one per click), **Skip** goes to the next item, **Stop** ends it. If the price went up in the meantime, you confirm again;
+  - bought items arrive by mail and are not bought twice while they are on the way;
+  - bind-on-pickup and quest items (also Soul Shards and Healthstones) are skipped;
+  - if a vendor sells the item, the window shows the vendor price too (from TSM, or remembered from vendors you opened).
 
 ## Commands
 | Command | What it does |

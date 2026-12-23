@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+- New: **Restock** button at the auction house (also with TSM's window). It buys what's missing (bank stock counts as covered), item by item: it searches the auction house, picks the cheapest offer (also among an item's alternatives) and shows a confirmation with amount, price and a comparison to the usual price (TSM market value, else Auctionator, else what you paid last time). Gear and other non-stackables need one click per piece. If the price rose meanwhile, you confirm again.
+- Bought items arrive by mail; Restock doesn't buy them again while they are on the way.
+- Restock skips bind-on-pickup and quest items, Soul Shards and Healthstones.
+- The Restock window also shows the vendor price when a vendor sells the item (TSM, or prices remembered from vendors you opened).
+- Changed: which lists are ticked is now saved per character. Every character starts with the selection you had so far.
 ## 1.2.0
 - New: list sidebar inside the window, like browser bookmarks. Toggle it with the icon in the title bar or a click on the list name; drag its edge to change the width. The window grows with it, so the item columns keep their width.
 - New: folders for lists (one level). Drag lists onto a folder or drag lists and folders to reorder them. Click a folder to fold it, right-click it to rename or delete it (its lists are kept).

@@ -1125,7 +1125,6 @@ local function ApplyBounds()
     if frame:GetWidth() < minW then frame:SetWidth(minW) end
     frame.autoSizing = false
 end
-local UpdateMinWidth = ApplyBounds
 
 local function FitHeight(n)
     local screenMax = (UIParent:GetHeight() or MAX_H) - 80
@@ -1155,7 +1154,7 @@ function LayoutColumns()
     frame.total:SetPoint("RIGHT", frame.sumRow, "LEFT", off.cost + ColW("cost"), -2)
     for _, r in ipairs(rows) do LayoutRow(r) end
     if frame.LayoutAddRow then frame.LayoutAddRow() end
-    UpdateMinWidth()
+    ApplyBounds()
 end
 
 local function SetColW(key, w)
@@ -2168,8 +2167,10 @@ local function CreateMainFrame()
             if name == "" or name == old then return end
             if DB.lists[name] then Print("A list named '" .. name .. "' already exists."); return end
             DB.lists[name], DB.lists[old] = DB.lists[old], nil
-            if DB.selected[old] then DB.selected[name], DB.selected[old] = true, nil end
-            if DB.current == old then DB.current = name end
+            for _, c in pairs(DB.chars or {}) do   -- every character's selection follows the new name
+                if c.selected and c.selected[old] then c.selected[name], c.selected[old] = true, nil end
+                if c.current == old then c.current = name end
+            end
             Refresh()
         end)
     end
@@ -3294,7 +3295,6 @@ end
 -- Bank: pull missing items into the bags / Merchant: buy missing items
 ------------------------------------------------------------------------
 local bankOpen, merchantOpen = false, false
-local CGetInfo = C_Container and C_Container.GetContainerItemInfo
 local function SlotInfo(bag, slot)
     local a, b, c = GetSlotInfo(bag, slot)
     if type(a) == "table" then return a.stackCount or 1, a.isLocked end
@@ -3606,6 +3606,428 @@ local function StashTooltip(self)
     GameTooltip:Show()
 end
 
+------------------------------------------------------------------------
+-- Auction House restock: buys what's missing, cheapest first, one confirmation per item
+------------------------------------------------------------------------
+local AH = {}   -- restock API: AH.Start, AH.Tooltip, AH.IsOpen
+;(function()   -- own function scope: the main chunk is at Lua's 200-locals limit
+local ahOpen = false
+AH.IsOpen = function() return ahOpen or AuctionHouseOpen() end   -- also after a /reload at the AH
+local rs, rsWin            -- running restock, its window
+local CAH = C_AuctionHouse
+
+-- usual price to compare against: TSM market value, else Auctionator, else what you last paid
+local function UsualPrice(id)
+    if TSM_API and TSM_API.GetCustomPriceValue then
+        local ok, v = pcall(TSM_API.GetCustomPriceValue, "DBMarket", "i:" .. id)
+        if ok and v and v > 0 then return v, "TSM market value" end
+    end
+    if Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID then
+        local ok, v = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "AreYouPrepared", id)
+        if ok and v and v > 0 then return v, "Auctionator" end
+    end
+    local p = DB.paid and DB.paid[id]
+    if p and p.unit then return p.unit, "You last paid" end
+end
+
+-- bought items come by mail: count them as on the way until they show up in bags or bank
+local onTheWay = {}
+local GIC = (C_Item and C_Item.GetItemCount) or GetItemCount
+local function Owned(id) return (GIC and GIC(id, true)) or 0 end
+local function OnTheWay(id)
+    local p = onTheWay[id]
+    if not p then return 0 end
+    local left = p.qty - (Owned(id) - p.base)
+    if left <= 0 then onTheWay[id] = nil; return 0 end
+    return left
+end
+
+-- what a vendor charges: TSM's vendor buy price, else prices recorded at vendors you visited
+AH.RecordVendor = function()
+    DB.vendorBuy = DB.vendorBuy or {}
+    for i = 1, (GetMerchantNumItems and GetMerchantNumItems() or 0) do
+        local id, price, lot, _, ext, ok = MerchantItem(i)
+        if id and ok and not ext and price and price > 0 then
+            DB.vendorBuy[id] = math.floor(price / lot + 0.5)
+        end
+    end
+end
+local function VendorPrice(id)
+    if TSM_API and TSM_API.GetCustomPriceValue then
+        local ok, v = pcall(TSM_API.GetCustomPriceValue, "VendorBuy", "i:" .. id)
+        if ok and v and v > 0 then return v end
+    end
+    return DB.vendorBuy and DB.vendorBuy[id]
+end
+
+local function RememberPaid(id, qty, total)
+    if not (id and qty and qty > 0 and total) then return end
+    DB.paid = DB.paid or {}
+    DB.paid[id] = { unit = math.floor(total / qty + 0.5), t = time and time() or nil }
+    local p = onTheWay[id]
+    if p then p.qty = OnTheWay(id) + qty; p.base = Owned(id)
+    else onTheWay[id] = { qty = qty, base = Owned(id) } end
+end
+
+-- can't be bought at the auction house: bind on pickup, quest items, and soulbound
+-- conjured warlock items (Soul Shard, Healthstones)
+local NOT_ON_AH = { [6265] = true, [5509] = true, [5510] = true, [5511] = true, [5512] = true,
+    [9421] = true, [19004] = true, [19005] = true, [19006] = true, [19007] = true, [19008] = true,
+    [19009] = true, [19010] = true, [19011] = true, [19012] = true, [19013] = true }
+local function Buyable(id)
+    if NOT_ON_AH[id] then return false end
+    local bind = select(14, GetItemInfo(id))
+    return bind ~= 1 and bind ~= 4   -- 1 = bind on pickup, 4 = quest item
+end
+
+local function RestockPlan()
+    local queue = {}
+    for _, m in ipairs(MissingFromBags()) do
+        local buy = m.missing - m.bank
+        for id in pairs(m.set) do buy = buy - OnTheWay(id) end
+        local ids = {}
+        if Buyable(m.id) then ids[1] = m.id end
+        for id in pairs(m.set) do if id ~= m.id and Buyable(id) then ids[#ids + 1] = id end end
+        if buy > 0 and #ids > 0 then
+            queue[#queue + 1] = { ids = ids, want = buy, main = ids[1] }
+        end
+    end
+    return queue
+end
+
+-- what `want` units cost from the current search results (own auctions skipped)
+local function ReadOffer(id, want)
+    local n = CAH.GetNumCommoditySearchResults and CAH.GetNumCommoditySearchResults(id) or 0
+    if n > 0 then
+        local got, cost = 0, 0
+        for i = 1, n do
+            local r = CAH.GetCommoditySearchResultInfo(id, i)
+            if r and r.unitPrice then
+                local q = (r.quantity or 0) - (r.numOwnerItems or 0)
+                if q > 0 then
+                    local take = math.min(q, want - got)
+                    got, cost = got + take, cost + take * r.unitPrice
+                    if got >= want then break end
+                end
+            end
+        end
+        if got > 0 then return { id = id, kind = "commodity", qty = got, cost = cost, unit = cost / got } end
+        return nil
+    end
+    local key = CAH.MakeItemKey(id)
+    n = CAH.GetNumItemSearchResults and CAH.GetNumItemSearchResults(key) or 0
+    local rows = {}
+    for i = 1, n do
+        local r = CAH.GetItemSearchResultInfo(key, i)
+        if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem then rows[#rows + 1] = r end
+    end
+    table.sort(rows, function(a, b) return a.buyoutAmount < b.buyoutAmount end)
+    local got, cost = 0, 0
+    for _, r in ipairs(rows) do
+        local take = math.min(r.quantity or 1, want - got)
+        got, cost = got + take, cost + take * r.buyoutAmount
+        if got >= want then break end
+    end
+    if got > 0 then
+        return { id = id, kind = "item", qty = got, cost = cost, unit = cost / got,
+                 auctionID = rows[1].auctionID, buyout = rows[1].buyoutAmount }
+    end
+end
+
+local ShowRestock   -- forward
+
+local function FinishRestock(msg)
+    if rs then
+        if rs.bought > 0 then
+            Print(("Restock done: bought %d item(s) for %s. They arrive by mail."):format(rs.bought, Money(rs.spent)))
+        elseif msg then Print(msg) end
+    end
+    rs = nil
+    if rsWin then rsWin:Hide() end
+    QueueRefresh()
+end
+
+local function SearchNext()
+    local cur = rs.cur
+    cur.si = cur.si + 1
+    if cur.si > #cur.ids then
+        -- cheapest choice: a full offer first, then the largest one
+        local best
+        for _, o in ipairs(cur.offers) do
+            local full, bfull = o.qty >= cur.want, best and best.qty >= cur.want
+            if not best or (full and not bfull) or (full == bfull and (full and o.cost < best.cost
+                or (not full and (o.qty > best.qty or (o.qty == best.qty and o.unit < best.unit))))) then
+                best = o
+            end
+        end
+        rs.offer, rs.state = best, best and "ready" or "none"
+        ShowRestock()
+        return
+    end
+    rs.pending = { id = cur.ids[cur.si], t = GetTime() }
+    rs.state = "search"
+    ShowRestock()
+end
+
+local function NextItem(again)
+    if not again then rs.i = rs.i + 1 end
+    local cur = rs.queue[rs.i]
+    if not cur then FinishRestock("Restock done."); return end
+    rs.cur = cur
+    cur.si, cur.offers = 0, {}
+    rs.offer, rs.newTotal = nil, nil
+    if not again then rs.err = nil end
+    SearchNext()
+end
+
+local function ResultsIn(id)
+    if not (rs and rs.pending and rs.pending.id == id) then return end
+    rs.pending = nil
+    local o = ReadOffer(id, rs.cur.want)
+    if o then rs.cur.offers[#rs.cur.offers + 1] = o end
+    SearchNext()
+end
+
+local function PollSearch()
+    local p = rs and rs.pending
+    if not p then return end
+    if not p.sent then
+        if not CAH.IsThrottledMessageSystemReady or CAH.IsThrottledMessageSystemReady() then
+            local sorts = { { sortOrder = (Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price) or 0, reverseSort = false } }
+            CAH.SendSearchQuery(CAH.MakeItemKey(p.id), sorts, true)
+            p.sent, p.t = true, GetTime()
+        elseif GetTime() - p.t > 10 then
+            ResultsIn(p.id)   -- the auction house doesn't answer: skip this one
+        end
+    elseif GetTime() - p.t > 4 then
+        ResultsIn(p.id)       -- no event: take what the game already holds
+    end
+end
+
+local function BuyClicked()
+    local o = rs and rs.offer
+    if not o then return end
+    if rs.state == "confirm" then
+        rs.state = "buying"
+        CAH.ConfirmCommoditiesPurchase(o.id, o.qty)
+        ShowRestock()
+        return
+    end
+    if rs.state ~= "ready" then return end
+    if GetMoney() < o.cost then rs.err = "Not enough gold."; ShowRestock(); return end
+    rs.state, rs.err = "buying", nil
+    if o.kind == "commodity" then
+        CAH.StartCommoditiesPurchase(o.id, o.qty)
+    else
+        CAH.PlaceBid(o.auctionID, o.buyout)
+    end
+    ShowRestock()
+end
+
+local function SkipClicked()
+    if rs and rs.state == "confirm" and CAH.CancelCommoditiesPurchase then CAH.CancelCommoditiesPurchase() end
+    NextItem()
+end
+
+local function StopClicked()
+    if rs and rs.state == "confirm" and CAH.CancelCommoditiesPurchase then CAH.CancelCommoditiesPurchase() end
+    FinishRestock("Restock stopped.")
+end
+
+local function CreateRestockWindow()
+    local w = CreateFrame("Frame", "AreYouPreparedRestock", UIParent, "BackdropTemplate")
+    rsWin = w
+    w:SetSize(320, 192)
+    w:SetPoint("CENTER", 0, 120)
+    w:SetFrameStrata("FULLSCREEN_DIALOG")
+    w:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    w:SetBackdropColor(0.06, 0.06, 0.07, 0.97)
+    w:SetBackdropBorderColor(0, 0, 0, 1)
+    w:EnableMouse(true)
+    w:SetMovable(true)
+    w:RegisterForDrag("LeftButton")
+    w:SetScript("OnDragStart", w.StartMoving)
+    w:SetScript("OnDragStop", w.StopMovingOrSizing)
+    w:SetClampedToScreen(true)
+    Skin("Panel", w)
+    w.title = FS(w, "GameFontNormal")
+    w.title:SetPoint("TOP", 0, -10)
+    w.icon = w:CreateTexture(nil, "ARTWORK")
+    w.icon:SetSize(36, 36)
+    w.icon:SetPoint("TOPLEFT", 14, -32)
+    w.name = FS(w, "GameFontHighlight")
+    w.name:SetPoint("TOPLEFT", w.icon, "TOPRIGHT", 10, -1)
+    w.name:SetPoint("RIGHT", -14, 0)
+    w.name:SetJustifyH("LEFT")
+    w.name:SetWordWrap(false)
+    w.price = FS(w, "GameFontHighlightSmall")
+    w.price:SetPoint("TOPLEFT", w.name, "BOTTOMLEFT", 0, -5)
+    w.price:SetPoint("RIGHT", -14, 0)
+    w.price:SetJustifyH("LEFT")
+    w.compare = FS(w, "GameFontHighlightSmall")
+    w.compare:SetPoint("TOPLEFT", w.icon, "BOTTOMLEFT", 0, -10)
+    w.compare:SetPoint("RIGHT", -14, 0)
+    w.compare:SetJustifyH("LEFT")
+    w.vendor = FS(w, "GameFontHighlightSmall")
+    w.vendor:SetPoint("TOPLEFT", w.compare, "BOTTOMLEFT", 0, -4)
+    w.vendor:SetPoint("RIGHT", -14, 0)
+    w.vendor:SetJustifyH("LEFT")
+    w.note = FS(w, "GameFontHighlightSmall")
+    w.note:SetPoint("TOPLEFT", w.vendor, "BOTTOMLEFT", 0, -6)
+    w.note:SetPoint("RIGHT", -14, 0)
+    w.note:SetJustifyH("LEFT")
+    w.buy = MakeButton(w, "Buy", 110)
+    w.buy:SetPoint("BOTTOMLEFT", 14, 12)
+    w.buy:SetScript("OnClick", BuyClicked)
+    w.stop = MakeButton(w, "Stop", 70)
+    w.stop:SetPoint("BOTTOMRIGHT", -14, 12)
+    w.stop:SetScript("OnClick", StopClicked)
+    w.skip = MakeButton(w, "Skip", 70)
+    w.skip:SetPoint("RIGHT", w.stop, "LEFT", -6, 0)
+    w.skip:SetScript("OnClick", SkipClicked)
+    w:SetScript("OnUpdate", PollSearch)
+    w:Hide()
+end
+
+local function CompareText(unit, id)
+    local usual, src = UsualPrice(id)
+    if not usual then return "|cff888888No usual price known yet (TSM, Auctionator or an earlier purchase).|r" end
+    local d = (unit - usual) / usual
+    local how
+    if d <= -0.01 then how = ("|cff33dd55%d%% cheaper|r"):format(math.floor(-d * 100 + 0.5))
+    elseif d >= 0.01 then how = ("|cffff5555%d%% more expensive|r"):format(math.floor(d * 100 + 0.5))
+    else how = "about the same" end
+    return ("%s: %s each, %s"):format(src, Money(usual), how)
+end
+
+ShowRestock = function()
+    if not rsWin then CreateRestockWindow() end
+    local w, cur, o = rsWin, rs.cur, rs.offer
+    w.title:SetText(("Restock  |cff888888%d of %d|r"):format(rs.i, #rs.queue))
+    local shownID = (o and o.id) or (rs.pending and rs.pending.id) or cur.main
+    w.icon:SetTexture(GetItemIcon(shownID) or 134400)
+    w.name:SetText(ItemName(shownID))
+    w.note:SetText(rs.err and ("|cffff5555" .. rs.err .. "|r") or "")
+    local vp = VendorPrice(shownID)
+    local ahUnit = o and (o.kind == "item" and o.buyout or o.unit)
+    if vp then
+        w.vendor:SetText(("Vendor: %s each%s"):format(Money(vp),
+            (ahUnit and vp < ahUnit) and "  |cffffd100cheaper at a vendor|r" or ""))
+    else
+        w.vendor:SetText("")
+    end
+    w.buy:Show()
+    if rs.state == "search" then
+        w.price:SetText(("Need %d. Searching the auction house..."):format(cur.want))
+        w.compare:SetText(#cur.ids > 1 and ("Comparing %d alternatives (%d of %d)"):format(#cur.ids, cur.si, #cur.ids) or "")
+        w.buy:SetText("Buy"); w.buy:SetEnabled(false)
+    elseif rs.state == "none" then
+        w.price:SetText(("Need %d, but none are on the auction house."):format(cur.want))
+        w.compare:SetText("")
+        w.buy:Hide()
+    else
+        local per = o.kind == "item" and o.buyout or o.unit
+        w.price:SetText(("Buy %d for %s  |cff888888(%s each)|r"):format(o.qty, Money(o.cost), Money(o.unit)))
+        w.compare:SetText(CompareText(o.unit, o.id))
+        if o.qty < cur.want then
+            w.note:SetText((rs.err and ("|cffff5555" .. rs.err .. "|r  ") or "") .. ("|cffffd100Only %d of %d available.|r"):format(o.qty, cur.want))
+        end
+        if o.kind == "item" then
+            -- gear and other non-stackables: one auction per click
+            w.price:SetText(("Buy 1 of %d for %s  |cff888888(%d for %s)|r"):format(cur.want, Money(per), o.qty, Money(o.cost)))
+            w.compare:SetText(CompareText(per, o.id))
+        end
+        if rs.state == "confirm" then
+            w.price:SetText(("|cffff5555Price changed:|r %d for %s (was %s)"):format(o.qty, Money(rs.newTotal), Money(o.cost)))
+            w.buy:SetText("Confirm"); w.buy:SetEnabled(true)
+        elseif rs.state == "buying" then
+            w.buy:SetText("Buying..."); w.buy:SetEnabled(false)
+        else
+            w.buy:SetText(o.kind == "item" and "Buy 1" or "Buy"); w.buy:SetEnabled(true)
+        end
+    end
+    w.skip:SetText(rs.i < #rs.queue and "Skip" or "Close")
+    w:Show()
+end
+
+AH.Start = function()
+    if not CAH or not CAH.SendSearchQuery then Print("This client has no auction house API for addons."); return end
+    if rs then ShowRestock(); return end
+    local queue = RestockPlan()
+    if #queue == 0 then Print("Nothing missing to buy (bank stock counts as covered)."); return end
+    rs = { queue = queue, i = 0, bought = 0, spent = 0 }
+    NextItem()
+end
+
+local rsEv = CreateFrame("Frame")
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "COMMODITY_SEARCH_RESULTS_UPDATED",
+    "ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
+    "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "AUCTION_HOUSE_PURCHASE_COMPLETED",
+    "AUCTION_HOUSE_SHOW_ERROR" }) do
+    pcall(rsEv.RegisterEvent, rsEv, e)
+end
+rsEv:SetScript("OnEvent", function(_, event, a1, a2)
+    if event == "AUCTION_HOUSE_SHOW" then
+        ahOpen = true
+        if frame and frame:IsShown() then frame.UpdateAction() end
+        return
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        ahOpen = false
+        if rs then FinishRestock("Restock stopped: auction house closed.") end
+        if frame and frame:IsShown() then frame.UpdateAction() end
+        return
+    end
+    if not rs then return end
+    if event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+        if rs.pending and rs.pending.sent then ResultsIn(a1) end
+    elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then
+        if rs.pending and rs.pending.sent and type(a1) == "table" then ResultsIn(a1.itemID) end
+    elseif rs.state == "buying" or rs.state == "confirm" then
+        local o = rs.offer
+        if event == "COMMODITY_PRICE_UPDATED" and o and o.kind == "commodity" then
+            if a2 and a2 <= o.cost then
+                rs.newTotal = a2
+                CAH.ConfirmCommoditiesPurchase(o.id, o.qty)   -- same price or cheaper: no second click
+            else
+                rs.state, rs.newTotal = "confirm", a2
+                ShowRestock()
+            end
+        elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+            rs.err = "Those auctions are gone. Searching again..."
+            NextItem(true)
+        elseif event == "COMMODITY_PURCHASE_SUCCEEDED" and o then
+            local total = rs.newTotal or o.cost
+            RememberPaid(o.id, o.qty, total)
+            rs.bought, rs.spent = rs.bought + o.qty, rs.spent + total
+            NextItem()
+        elseif event == "COMMODITY_PURCHASE_FAILED" then
+            rs.err = "Purchase failed. Searching again..."
+            NextItem(true)
+        elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" and o and o.kind == "item" then
+            RememberPaid(o.id, 1, o.buyout)
+            rs.bought, rs.spent = rs.bought + 1, rs.spent + o.buyout
+            rs.cur.want = rs.cur.want - 1
+            if rs.cur.want > 0 then NextItem(true) else NextItem() end
+        elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+            rs.err = "The auction house refused the purchase. Searching again..."
+            NextItem(true)
+        end
+    end
+end)
+
+AH.Tooltip = function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Restock (buy at the auction house)")
+    local queue = RestockPlan()
+    for _, q in ipairs(queue) do
+        GameTooltip:AddDoubleLine(ItemName(q.main) .. (#q.ids > 1 and " |cff888888+alt.|r" or ""), q.want, 1, 1, 1, 1, 1, 1)
+    end
+    if #queue == 0 then GameTooltip:AddLine("Nothing missing to buy.", 0.7, 0.7, 0.7)
+    else GameTooltip:AddLine("Cheapest offer first. You confirm every item.", 0.6, 0.6, 0.6, true) end
+    GameTooltip:Show()
+end
+end)()
+
 local function UpdateAction()
     local b = frame.actionBtn
     if frame.stashBtn then
@@ -3639,12 +4061,19 @@ local function UpdateAction()
         b:SetText("Buy")
         b:SetEnabled(true)
         b:Show()
+    elseif AH.IsOpen() then
+        b.mode = "ah"
+        b:SetText("Restock")
+        b:SetWidth(80)
+        b:SetEnabled(true)
+        b:Show()
     else
         b:Hide()
     end
 end
 
 local function ActionTooltip(self)
+    if self.mode == "ah" then AH.Tooltip(self); return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     if self.mode == "bank" then
         local plan, total = BankPlan()
@@ -3701,6 +4130,25 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             end
         end
         DB.learnVer = 2
+        -- which lists are ticked is per character (lists, folders, layout stay shared).
+        -- DB.selected / DB.current are redirected to DB.chars[<this character>].
+        DB.chars = DB.chars or {}
+        local key = (UnitGUID and UnitGUID("player")) or (UnitName and UnitName("player")) or "default"
+        local me = DB.chars[key]
+        -- the selection shared so far is the starting point for every character
+        if rawget(DB, "selected") then DB.sharedSelected = rawget(DB, "selected") end
+        if rawget(DB, "current") then DB.sharedCurrent = rawget(DB, "current") end
+        rawset(DB, "selected", nil); rawset(DB, "current", nil)
+        if not me then
+            local sel = {}
+            for n, v in pairs(DB.sharedSelected or {}) do sel[n] = v end
+            me = { selected = sel, current = DB.sharedCurrent }
+            DB.chars[key] = me
+        end
+        setmetatable(DB, {
+            __index = function(_, k) if k == "selected" or k == "current" then return me[k] end end,
+            __newindex = function(t, k, v) if k == "selected" or k == "current" then me[k] = v else rawset(t, k, v) end end,
+        })
         CreateMainFrame()
         EnsureCurrent()
         DB.tracker = DB.tracker or {}
@@ -3712,7 +4160,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             if frame.stashBtn.mode == "mail" then AttachToMail() else StashInBank() end
         end
         frame.DoAction = function()
-            if frame.actionBtn.mode == "bank" then TakeFromBank() else BuyFromVendor() end
+            local mode = frame.actionBtn.mode
+            if mode == "bank" then TakeFromBank() elseif mode == "ah" then AH.Start() else BuyFromVendor() end
         end
         ev:UnregisterEvent("ADDON_LOADED")
     else
@@ -3726,6 +4175,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         elseif event == "MERCHANT_SHOW" then
             mailOpen = false
             merchantOpen = true
+            pcall(AH.RecordVendor)
         elseif event == "MERCHANT_CLOSED" then merchantOpen = false
         elseif event == "MAIL_SHOW" then mailOpen = true
         elseif event == "MAIL_CLOSED" then mailOpen = false end
