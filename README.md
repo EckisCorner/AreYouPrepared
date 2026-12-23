@@ -15,7 +15,6 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Equipment sets:** add a whole gear set to a list.
 - **Sharing:** export and import lists as a text string.
 - **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
-- **Per character:** each character keeps its own selection of lists; the lists are shared.
 - **Optional:** Alts Forever shows what your alts carry, TSM or Auctionator show the cost of what's missing.
 
 ## Install
