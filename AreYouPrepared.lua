@@ -3148,6 +3148,75 @@ function UpdateBuffBar()
     if #list == 0 then buffBar:Hide(); return end
     local width = DB.tracker.w or 230
     local perRow = math.max(1, math.floor((width + BB_GAP) / (BB_SIZE + BB_GAP)))
+    -- items with charges (e.g. Wizard Oil): with several in the bags, use the one with
+    -- the fewest charges left. Charges come from the tooltip ("3 Charges", any language).
+    local chargePats = {}
+    do
+        local fmt = ITEM_SPELL_CHARGES or "%d Charges"
+        local function add(t)
+            t = t:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%d", "(%%d+)")
+            chargePats[#chargePats + 1] = "^" .. t .. "$"
+        end
+        if fmt:find("|4") then
+            add((fmt:gsub("|4([^:]-):([^;]-);", "%1")))
+            add((fmt:gsub("|4([^:]-):([^;]-);", "%2")))
+        else
+            add(fmt)
+        end
+    end
+    local function ChargesIn(text)
+        if type(text) ~= "string" then return nil end
+        text = strtrim((text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")))
+        for _, pat in ipairs(chargePats) do
+            local n = text:match(pat)
+            if n then return tonumber(n) end
+        end
+    end
+    local scanTip
+    local function SlotCharges(bag, slot)
+        -- 1) some clients report charges as a negative stack count
+        local info = C_Container and C_Container.GetContainerItemInfo and C_Container.GetContainerItemInfo(bag, slot)
+        local cnt = type(info) == "table" and info.stackCount
+        if type(cnt) == "number" and cnt < 0 then return -cnt end
+        -- 2) tooltip data
+        if C_TooltipInfo and C_TooltipInfo.GetBagItem then
+            local ok, data = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+            if ok and data and data.lines then
+                for _, line in ipairs(data.lines) do
+                    local n = ChargesIn(line.leftText)
+                    if n then return n end
+                end
+            end
+        end
+        -- 3) hidden tooltip, read line by line
+        if not scanTip then
+            scanTip = CreateFrame("GameTooltip", "AreYouPreparedScanTip", UIParent, "GameTooltipTemplate")
+        end
+        scanTip:SetOwner(UIParent, "ANCHOR_NONE")
+        scanTip:ClearLines()
+        if scanTip.SetBagItem then pcall(scanTip.SetBagItem, scanTip, bag, slot) end
+        for i = 1, (scanTip:NumLines() or 0) do
+            local fs = _G["AreYouPreparedScanTipTextLeft" .. i]
+            local n = fs and ChargesIn(fs:GetText())
+            if n then scanTip:Hide(); return n end
+        end
+        scanTip:Hide()
+    end
+    local function FewestChargesSlot(id)
+        local best, bestBag, bestSlot, found = nil, nil, nil, 0
+        for _, bag in ipairs(CarriedBags()) do
+            local ok, n = pcall(GetNumSlots, bag)
+            for slot = 1, (ok and n or 0) do
+                if GetSlotItemID(bag, slot) == id then
+                    found = found + 1
+                    local c = SlotCharges(bag, slot)
+                    if DB.debug then Print(("Charges: item %d in bag %d slot %d = %s"):format(id, bag, slot, tostring(c))) end
+                    if c and (not best or c < best) then best, bestBag, bestSlot = c, bag, slot end
+                end
+            end
+        end
+        if found > 1 and bestBag then return bestBag .. " " .. bestSlot end
+    end
     for i, m in ipairs(list) do
         local b = BuffButton(i)
         b.itemID, b.usable = m.id, m.count > 0
@@ -3156,7 +3225,7 @@ function UpdateBuffBar()
         b.count:SetText(m.count > 1 and m.count or "")
         if b.usable then
             b:SetAttribute("type", "item")
-            b:SetAttribute("item", "item:" .. m.id)
+            b:SetAttribute("item", FewestChargesSlot(m.id) or ("item:" .. m.id))
             b:SetAttribute("target-slot", m.weapon and 16 or nil)
         else
             b:SetAttribute("type", nil)
@@ -3185,6 +3254,7 @@ bbEv:RegisterEvent("PLAYER_REGEN_ENABLED")
 bbEv:RegisterEvent("PLAYER_ENTERING_WORLD")
 bbEv:RegisterUnitEvent("UNIT_AURA", "player")
 bbEv:RegisterUnitEvent("UNIT_INVENTORY_CHANGED", "player")
+bbEv:RegisterEvent("BAG_UPDATE_DELAYED")   -- a used charge can change which stack to use
 bbEv:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
 bbEv:RegisterUnitEvent("UNIT_SPELLCAST_SENT", "player")
 bbEv:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1
+- Buff bar: with several of an item with charges in your bags (e.g. Wizard Oil), a click uses the one with the fewest charges left.
+
 ## 1.3.0
 - New: **Restock** button at the auction house (also with TSM's window). It buys what's missing (bank stock counts as covered), item by item: it searches the auction house, picks the cheapest offer (also among an item's alternatives) and shows a confirmation with amount, price and a comparison to the usual price (TSM market value, else Auctionator, else what you paid last time). Gear and other non-stackables need one click per piece. If the price rose meanwhile, you confirm again.
 - Bought items arrive by mail; Restock doesn't buy them again while they are on the way.

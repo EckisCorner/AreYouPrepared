@@ -58,6 +58,7 @@ A small window that lists only what's still missing.
 Under the tracker, an icon appears for each flask, elixir, buff food, scroll or weapon oil on your list whose buff is **missing**. **Click to use it.**
 - Works in any client language. Common buff items are known; others are learned the first time you use them.
 - Item missing or wrong? **Right-click its row > Show on / Hide from buff bar.**
+- Items with charges (e.g. Wizard Oil): with several in your bags, a click uses the one with the fewest charges left.
 - It doesn't update in combat. Right-click the tracker header > *Hide buffs* to turn the bar off.
 
 ## Helper buttons (bottom right of the window)
