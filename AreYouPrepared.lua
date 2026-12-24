@@ -2081,6 +2081,9 @@ local function CreateMainFrame()
         if list.group then
             m[#m + 1] = { "Out of the folder", function() frame.PlaceList(name, nil); frame.BuildMenu() end }
         end
+        if frame.PostMenuEntries then
+            for _, e in ipairs(frame.PostMenuEntries(name)) do m[#m + 1] = e end
+        end
         m[#m + 1] = { "|cffffd100List|r" }
         m[#m + 1] = { "Rename...", function() frame.RenameList(name) end }
         m[#m + 1] = { "Delete...", function() frame.DeleteList(name) end }
@@ -4449,6 +4452,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         UpdateTracker()
         frame.UpdateAction, frame.ActionTooltip = UpdateAction, ActionTooltip
         frame.CollectMenu = AH.CollectMenu
+        frame.PostMenuEntries, frame.PostCommand, frame.SendList = AH.PostMenuEntries, AH.PostCommand, AH.SendList
         pcall(AH.CreateOptions)
         frame.StashTooltip = StashTooltip
         frame.DoStash = function()
@@ -4484,6 +4488,230 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     end
 end)
 
+-- Post a list to chat (party, raid, guild, whisper): readable lines with item links
+-- and amounts, so anyone can read it without the addon.
+-- Chat rules: one message holds at most 255 characters (links count with their
+-- escape codes); party/raid/guild/whisper need no hardware event, say/yell would.
+;(function()
+    local MAX = 250
+    local SendChat = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    local function Link(id)
+        local name, link = GetItemInfo(id)
+        return link or (name and ("[" .. name .. "]")) or nil
+    end
+    local function Lines(name)
+        local list = DB.lists[name]
+        if not list then return nil end
+        local parts, missing = {}, false
+        for _, e in ipairs(list.items) do
+            local links = {}
+            for _, id in ipairs(GroupIDs(e)) do
+                local l = Link(id)
+                if not l then
+                    missing = true
+                    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                    l = "item " .. id
+                end
+                links[#links + 1] = l
+            end
+            parts[#parts + 1] = e.need .. "x " .. table.concat(links, " or ")
+        end
+        local safe = name:gsub("|", "/")
+        local lines = { ("Are You Prepared? list \"%s\" (%d %s):"):format(safe, #parts, #parts == 1 and "item" or "items") }
+        local cur = ""
+        for _, part in ipairs(parts) do
+            if #part > MAX then part = part:sub(1, MAX) end
+            if cur == "" then cur = part
+            elseif #cur + 2 + #part <= MAX then cur = cur .. ", " .. part
+            else lines[#lines + 1] = cur; cur = part end
+        end
+        if cur ~= "" then lines[#lines + 1] = cur end
+        return lines, missing
+    end
+    local busy = false
+    -- chatType: "PARTY", "RAID", "GUILD" or "WHISPER" (target = player name)
+    local function Post(name, chatType, target)
+        if busy then Print("Still posting the last list..."); return end
+        if not DB.lists[name] then Print("No list named '" .. tostring(name) .. "'."); return end
+        if #DB.lists[name].items == 0 then Print("'" .. name .. "' is empty."); return end
+        if chatType == "RAID" and not IsInRaid() then chatType = "PARTY" end
+        if chatType == "PARTY" and not IsInGroup() then Print("You are not in a group."); return end
+        if chatType == "GUILD" and not IsInGuild() then Print("You are not in a guild."); return end
+        if chatType == "WHISPER" and not (target and target ~= "") then Print("Whisper to whom?"); return end
+        busy = true
+        local tries = 0
+        local function Go()
+            local lines, missing = Lines(name)
+            -- item data not cached yet: wait a little for the links (max ~2 s)
+            if missing and tries < 10 then tries = tries + 1; C_Timer.After(0.2, Go); return end
+            local i = 0
+            local function Next()
+                i = i + 1
+                if not lines[i] then busy = false; return end
+                SendChat(lines[i], chatType, nil, target)
+                C_Timer.After(0.3, Next)   -- small gap so the server doesn't throttle
+            end
+            Next()
+        end
+        Go()
+    end
+    local function TargetName()
+        if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
+            return GetUnitName("target", true)
+        end
+    end
+    -- entries for a list's right-click menu
+    AH.PostMenuEntries = function(name)
+        local m = { { "|cffffd100Post to chat|r" } }
+        if IsInRaid() then m[#m + 1] = { "Raid", function() Post(name, "RAID") end } end
+        if IsInGroup() then m[#m + 1] = { "Party", function() Post(name, "PARTY") end } end
+        if IsInGuild() then m[#m + 1] = { "Guild", function() Post(name, "GUILD") end } end
+        local t = TargetName()
+        if t then m[#m + 1] = { "Whisper " .. t, function() Post(name, "WHISPER", t) end } end
+        m[#m + 1] = { "Whisper...", function()
+            ShowPrompt("Whisper '" .. name .. "' to:", TargetName() or "", true, function(who)
+                who = strtrim(who or "")
+                if who ~= "" then Post(name, "WHISPER", who) end
+            end)
+        end }
+        m[#m + 1] = { "|cffffd100Send list (both need the addon)|r" }
+        if t then m[#m + 1] = { "Send to " .. t, function() AH.SendList(name, t) end } end
+        m[#m + 1] = { "Send to...", function()
+            ShowPrompt("Send '" .. name .. "' to:", TargetName() or "", true, function(who)
+                who = strtrim(who or "")
+                if who ~= "" then AH.SendList(name, who) end
+            end)
+        end }
+        return m
+    end
+    -- /ayp post <raid|party|guild|target|w Name> [list]
+    AH.PostCommand = function(rest)
+        local ch, arg = rest:match("^(%S+)%s*(.-)$")
+        ch = (ch or ""):lower()
+        local who
+        if ch == "w" or ch == "whisper" then
+            who, arg = arg:match("^(%S+)%s*(.-)$")
+        elseif ch == "target" or ch == "t" then
+            who = TargetName()
+            if not who then Print("Target a player first."); return end
+            ch = "w"
+        end
+        local name = (arg and arg ~= "") and arg or DB.current
+        local types = { raid = "RAID", party = "PARTY", p = "PARTY", group = "PARTY", guild = "GUILD", g = "GUILD", w = "WHISPER", whisper = "WHISPER" }
+        if not types[ch] then
+            Print("Usage: /ayp post <raid, party, guild, target or w Name> [list name]")
+            return
+        end
+        Post(name, types[ch], who)
+    end
+
+    -- Send a list to another player who has the addon: hidden addon messages (whisper),
+    -- the receiver gets an accept/decline prompt and the list is imported as a copy.
+    -- Messages: "D<id>:<i>:<n>:<chunk>" data, "R<id>" received, "A<id>" accepted, "N<id>" declined.
+    local PREFIX, CHUNK = "AYPSEND", 200
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then C_ChatInfo.RegisterAddonMessagePrefix(PREFIX) end
+    local function SendAddon(msg, who)
+        if C_ChatInfo and C_ChatInfo.SendAddonMessage then C_ChatInfo.SendAddonMessage(PREFIX, msg, "WHISPER", who)
+        elseif SendAddonMessage then SendAddonMessage(PREFIX, msg, "WHISPER", who) end
+    end
+    local function ExportOne(name)
+        local items = {}
+        for _, e in ipairs(DB.lists[name].items) do items[#items + 1] = table.concat(GroupIDs(e), "/") .. ":" .. e.need end
+        return "AYP2;" .. name:gsub("[|;#]", "/") .. ";" .. table.concat(items, ",")
+    end
+    local outgoing = {}   -- id -> { who, name, answered }
+    AH.SendList = function(name, who)
+        if not DB.lists[name] then Print("No list named '" .. tostring(name) .. "'."); return end
+        if #DB.lists[name].items == 0 then Print("'" .. name .. "' is empty."); return end
+        who = strtrim(who or "")
+        if who == "" then Print("Send to whom?"); return end
+        local data = ExportOne(name)
+        local n = math.ceil(#data / CHUNK)
+        if n > 40 then Print("This list is too long to send. Use Post to chat instead."); return end
+        local id = tostring(math.random(10000, 99999))
+        outgoing[id] = { who = who, name = name }
+        local gap = n > 8 and 1.1 or 0.2   -- stay under the addon message throttle
+        for i = 1, n do
+            C_Timer.After((i - 1) * gap, function()
+                SendAddon(("D%s:%d:%d:%s"):format(id, i, n, data:sub((i - 1) * CHUNK + 1, i * CHUNK)), who)
+            end)
+        end
+        Print(("Sending '%s' to %s..."):format(name, who))
+        C_Timer.After((n - 1) * gap + 8, function()
+            local o = outgoing[id]
+            if o and not o.answered then
+                Print(("No answer from %s. They may be offline or not have Are You Prepared? installed. Right-click the list > Post to chat > Whisper works without the addon."):format(who))
+                outgoing[id] = nil
+            end
+        end)
+    end
+    local incoming = {}   -- sender..id -> { parts, got, n }
+    local pendingAnswer   -- { who, id, done } for the open accept prompt
+    local function Ask(sender, id, data)
+        local name = data:match("^AYP%d+;([^;]*)") or "?"
+        local count = 0
+        for _ in data:gmatch("[%d/]+:%d+") do count = count + 1 end
+        local short = Ambiguate and Ambiguate(sender, "short") or sender
+        local ask = { who = sender, id = id }
+        pendingAnswer = ask
+        ShowPrompt(("%s sends you the list '%s' (%d %s). Accept?"):format(short, name, count, count == 1 and "item" or "items"), nil, false, function()
+            ask.done = true
+            SendAddon("A" .. id, sender)
+            frame.ShowImported(frame.ImportString(data))
+        end)
+        local p = _G.AreYouPreparedPrompt
+        if p and not p.aypHooked then
+            p.aypHooked = true
+            p:HookScript("OnHide", function()
+                local a = pendingAnswer
+                pendingAnswer = nil
+                if a and not a.done then a.done = true; SendAddon("N" .. a.id, a.who) end
+            end)
+        end
+    end
+    local recv = CreateFrame("Frame")
+    recv:RegisterEvent("CHAT_MSG_ADDON")
+    recv:SetScript("OnEvent", function(_, _, prefix, msg, channel, sender)
+        if prefix ~= PREFIX or channel ~= "WHISPER" or type(msg) ~= "string" then return end
+        local kind, rest = msg:sub(1, 1), msg:sub(2)
+        if kind == "D" then
+            local id, i, n, chunk = rest:match("^(%d+):(%d+):(%d+):(.*)$")
+            i, n = tonumber(i), tonumber(n)
+            if not (id and i and n and n <= 40 and i >= 1 and i <= n) then return end
+            local key = sender .. id
+            local buf = incoming[key] or { parts = {}, got = 0, n = n }
+            incoming[key] = buf
+            if not buf.parts[i] then buf.parts[i] = chunk; buf.got = buf.got + 1 end
+            if buf.got == buf.n then
+                incoming[key] = nil
+                local data = table.concat(buf.parts)
+                if data:match("^AYP%d") then
+                    SendAddon("R" .. id, sender)
+                    if InCombatLockdown() then
+                        Print("A list arrived; the prompt opens after combat.")
+                        local w = CreateFrame("Frame")
+                        w:RegisterEvent("PLAYER_REGEN_ENABLED")
+                        w:SetScript("OnEvent", function(self) self:UnregisterAllEvents(); Ask(sender, id, data) end)
+                    else
+                        Ask(sender, id, data)
+                    end
+                end
+            end
+        else
+            local o = outgoing[rest]
+            if not o then return end
+            o.answered = true
+            if kind == "R" then
+                Print(("%s received '%s' and is deciding..."):format(o.who, o.name))
+            elseif kind == "A" then
+                Print(("|cff33ff33%s accepted '%s'.|r"):format(o.who, o.name)); outgoing[rest] = nil
+            elseif kind == "N" then
+                Print(("%s declined '%s'."):format(o.who, o.name)); outgoing[rest] = nil
+            end
+        end
+    end)
+end)()
+
 SLASH_AREYOUPREPARED1 = "/ayp"
 SlashCmdList.AREYOUPREPARED = function(msg)
     msg = strtrim(msg or "")
@@ -4491,6 +4719,22 @@ SlashCmdList.AREYOUPREPARED = function(msg)
         local arg = msg:lower():match("^debug%s*(%a*)$")
         if arg == "on" then DB.debug = true elseif arg == "off" then DB.debug = false else DB.debug = not DB.debug end
         Print("Debug " .. (DB.debug and "on" or "off") .. ".")
+        return
+    end
+    if msg:lower():match("^send%f[%A]") then
+        local rest = strtrim(msg:sub(5))
+        local who, list = rest:match("^(%S+)%s*(.-)$")
+        if not who or who:lower() == "target" then
+            local t = UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") and GetUnitName("target", true)
+            if not t then Print("Usage: /ayp send [player name] [list name] (no name = your target)"); return end
+            if who and who:lower() == "target" then list = list else list = "" end
+            who = t
+        end
+        frame.SendList((list and list ~= "") and list or DB.current, who)
+        return
+    end
+    if msg:lower():match("^post%f[%A]") then
+        frame.PostCommand(strtrim(msg:sub(5)))
         return
     end
     if msg:lower() == "tracker" then

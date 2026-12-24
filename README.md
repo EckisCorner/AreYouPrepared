@@ -13,7 +13,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff. Click it to use the item.
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
-- **Sharing:** export and import lists as a text string.
+- **Sharing:** post a list to raid, party, guild or whisper chat, send it straight to a friend who has the addon, or export it as a text string.
 - **Presets:** a library of ready-made leveling and raid lists for every class. Load only what you want.
 - **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
 - **Optional:** Alts Forever shows what your alts carry, TSM or Auctionator show the cost of what's missing.
@@ -31,6 +31,8 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **+ New list...** at the bottom of the sidebar creates one. Right-click a list to **rename** or **delete** it.
 - Tick the checkbox next to several lists to view them combined. Which lists are ticked is saved per character; the lists themselves are shared by all your characters.
 - **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. An empty list you fill with *Add equipment set...* moves into a *Gear* folder.
+- **Post to chat:** right-click a list > *Raid*, *Party*, *Guild*, *Whisper <target>* or *Whisper...* posts it as readable lines with item links and amounts. Anyone can read it, no addon needed.
+- **Send list:** right-click a list > *Send to <target>* / *Send to...* sends it to a player who has Are You Prepared? too. They get a prompt and the list is added as a copy when they accept.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 - **Presets...** (bottom of the sidebar) opens a library of ready-made lists for every class (leveling and raid). Pick a class, then a preset. Nothing is added until you load a preset; loading adds a copy in its own folder, and addon updates never change lists you loaded.
 
@@ -82,6 +84,8 @@ Under the tracker, an icon appears for each flask, elixir, buff food, scroll or 
 | `/ayp tracker` | Show / hide the tracker |
 | `/ayp minimap` | Show / hide the minimap icon |
 | `/ayp settings` | Open the settings (also under Options > AddOns) |
+| `/ayp post raid\|party\|guild\|target\|w <name> [list]` | Post a list to chat (default: your current list) |
+| `/ayp send [player] [list]` | Send a list to a player with the addon (no name = your target) |
 | `/ayp <list name>` | Print that list's status to chat (handy in a macro) |
 
 Right-click the minimap icon to toggle **Missing only**.

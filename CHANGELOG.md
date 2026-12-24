@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+- New: **Post to chat**. Right-click a list > Raid, Party, Guild or Whisper posts it as readable chat lines with item links and amounts (e.g. "10x [Major Healing Potion]"). Nobody needs the addon to read it. Long lists are split into several messages with a short pause between them. Also `/ayp post raid|party|guild|target|w <name> [list]`.
+- New: **Send list** to another player who has Are You Prepared? too. Right-click a list > Send to <target> or Send to...; the other player gets a prompt and the list is added as a copy when they accept. You see in chat whether they accepted or declined. Also `/ayp send [player] [list]` (no name = your target).
+
 ## 1.5.0
 - New: **Collect** button at the mailbox. Takes the list items you're missing out of your mail (whole stacks, cash-on-delivery mails are skipped) and stops when your bags are full.
 - New: settings page (Options > AddOns > Are You Prepared?, or `/ayp settings`): choose whether Collect counts bank items as owned (default: only your bags), and turn the tracker, buff bar and minimap icon on or off. Right-click Collect for the bank setting too.
