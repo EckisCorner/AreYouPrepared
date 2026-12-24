@@ -542,7 +542,7 @@ local function AddItem(itemID, need)
     local list = CurrentList()
     if not list then Print("Create a list first."); return end
     if not itemID then Print("Item not found. Shift-click or drop it, or type its ID (names work for items in your bags, lists or on your alts)."); return end
-    need = math.max(1, tonumber(need) or 1)
+    need = math.max(0, tonumber(need) or 1)
     for _, entry in ipairs(list.items) do
         if entry.id == itemID or tContains(entry.subs or {}, itemID) then entry.need = need; Refresh(); return end
     end
@@ -889,8 +889,10 @@ local function CreateRow(i)
     -- Saves while typing: no Enter needed.
     r.need:SetScript("OnTextChanged", function(self, userInput)
         if not userInput then return end
-        local n = self:GetNumber()
-        if r.entry and n and n > 0 and n ~= r.entry.need then
+        -- 0 is allowed: the item stays on the list but never counts as missing
+        local txt = strtrim(self:GetText() or "")
+        local n = txt:match("^%d+$") and tonumber(txt)
+        if r.entry and n and n ~= r.entry.need then
             r.entry.need = n
             if r.entry.src then r.entry.src.need = n end
             Refresh()
@@ -1545,7 +1547,7 @@ local function CreateMainFrame()
                     local e
                     for id in ids:gmatch("%d+") do
                         if not e then
-                            e = { id = tonumber(id), need = math.max(1, tonumber(need)) }
+                            e = { id = tonumber(id), need = math.max(0, tonumber(need)) }
                         else
                             e.subs = e.subs or {}
                             e.subs[#e.subs + 1] = tonumber(id)
@@ -2502,6 +2504,7 @@ local function CreateMainFrame()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Add item")
         GameTooltip:AddLine("Drop an item from your bags here, shift-click an item into this field, or type a name or item ID.", 1, 1, 1, true)
+        GameTooltip:AddLine("Recipe: shift-click a recipe in the profession window into this field. Qty = how many you want to craft; Add puts the reagents on the list.", 0.6, 0.85, 1, true)
         GameTooltip:Show()
     end)
     drop:SetScript("OnLeave", GameTooltip_Hide)
@@ -2572,8 +2575,16 @@ local function CreateMainFrame()
     bar:SetPoint("BOTTOMLEFT", 12, 42)
     bar:SetPoint("BOTTOMRIGHT", -12, 42)
     local function doAdd()
-        local id = ResolveItem(frame.itemBox:GetText())
-        AddItem(id, frame.qtyBox:GetNumber())
+        local text = frame.itemBox:GetText() or ""
+        local qtyText = strtrim(frame.qtyBox:GetText() or "")
+        local qty = qtyText:match("^%d+$") and tonumber(qtyText) or nil
+        -- a profession recipe (shift-click it in the profession window): Qty = number of crafts
+        if frame.AddRecipe and frame.AddRecipe(text, qty) then
+            frame.itemBox:SetText(""); frame.itemBox:ClearFocus()
+            return
+        end
+        local id = ResolveItem(text)
+        AddItem(id, qty)
         if id then frame.itemBox:SetText(""); frame.itemBox:ClearFocus() end
     end
     addBtn:SetScript("OnClick", doAdd)
@@ -3082,7 +3093,7 @@ local function MissingBuffs()
             local bi = BuffInfo(id)
             if bi then info = info or bi end
         end
-        if info then
+        if info and e.need > 0 then
             local active = false
             for _, id in ipairs(ids) do
                 local bi = BuffInfo(id)
@@ -4453,6 +4464,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         frame.UpdateAction, frame.ActionTooltip = UpdateAction, ActionTooltip
         frame.CollectMenu = AH.CollectMenu
         frame.PostMenuEntries, frame.PostCommand, frame.SendList = AH.PostMenuEntries, AH.PostCommand, AH.SendList
+        frame.AddRecipe = AH.AddRecipe
         pcall(AH.CreateOptions)
         frame.StashTooltip = StashTooltip
         frame.DoStash = function()
@@ -4504,6 +4516,7 @@ end)
         if not list then return nil end
         local parts, missing = {}, false
         for _, e in ipairs(list.items) do
+          if e.need > 0 then
             local links = {}
             for _, id in ipairs(GroupIDs(e)) do
                 local l = Link(id)
@@ -4515,6 +4528,7 @@ end)
                 links[#links + 1] = l
             end
             parts[#parts + 1] = e.need .. "x " .. table.concat(links, " or ")
+          end
         end
         local safe = name:gsub("|", "/")
         local lines = { ("Are You Prepared? list \"%s\" (%d %s):"):format(safe, #parts, #parts == 1 and "item" or "items") }
@@ -4533,7 +4547,9 @@ end)
     local function Post(name, chatType, target)
         if busy then Print("Still posting the last list..."); return end
         if not DB.lists[name] then Print("No list named '" .. tostring(name) .. "'."); return end
-        if #DB.lists[name].items == 0 then Print("'" .. name .. "' is empty."); return end
+        local any = false
+        for _, e in ipairs(DB.lists[name].items) do if e.need > 0 then any = true; break end end
+        if not any then Print("'" .. name .. "' has nothing to post."); return end
         if chatType == "RAID" and not IsInRaid() then chatType = "PARTY" end
         if chatType == "PARTY" and not IsInGroup() then Print("You are not in a group."); return end
         if chatType == "GUILD" and not IsInGuild() then Print("You are not in a guild."); return end
@@ -4710,6 +4726,63 @@ end)
             end
         end
     end)
+end)()
+
+-- Recipes: shift-click a recipe in the profession window into the add field; Add puts
+-- its reagents on the current list (Qty = number of crafts). Reagents with several
+-- qualities/variants become one row with alternatives. Optional reagents are skipped.
+;(function()
+    local function RecipeID(text)
+        if type(text) ~= "string" then return nil end
+        local kind, id = text:match("|H(%a+):(%d+)")
+        if kind == "enchant" or kind == "spell" or kind == "trade" then return tonumber(id) end
+    end
+    AH.AddRecipe = function(text, crafts)
+        local recipeID = RecipeID(text)
+        if not recipeID then return false end
+        local list = CurrentList()
+        if not list then Print("Create a list first."); return true end
+        crafts = math.max(1, crafts or 1)
+        local ok, sch = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
+        if not (ok and type(sch) == "table" and type(sch.reagentSlotSchematics) == "table") then
+            Print("Couldn't read that recipe. Open the profession window and shift-click the recipe again.")
+            return true
+        end
+        local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+        local added = {}
+        for _, slot in ipairs(sch.reagentSlotSchematics) do
+            local isBasic = (basic == nil or slot.reagentType == nil or slot.reagentType == basic) and slot.required ~= false
+            local ids = {}
+            for _, r in ipairs(slot.reagents or {}) do
+                if r.itemID and not tContains(ids, r.itemID) then ids[#ids + 1] = r.itemID end
+            end
+            if isBasic and #ids > 0 and (slot.quantityRequired or 0) > 0 then
+                local amount = slot.quantityRequired * crafts
+                local entry
+                for _, e in ipairs(list.items) do
+                    for _, id in ipairs(ids) do
+                        if e.id == id or tContains(e.subs or {}, id) then entry = e; break end
+                    end
+                    if entry then break end
+                end
+                if entry then
+                    entry.need = entry.need + amount   -- several recipes can share a reagent
+                else
+                    entry = { id = ids[1], need = amount }
+                    if #ids > 1 then entry.subs = { unpack(ids, 2) } end
+                    list.items[#list.items + 1] = entry
+                end
+                added[#added + 1] = amount .. "x " .. ItemName(ids[1])
+            end
+        end
+        if #added == 0 then
+            Print("That recipe needs no reagents.")
+        else
+            Print(("Reagents for %dx %s added to '%s': %s"):format(crafts, sch.name or "recipe", DB.current, table.concat(added, ", ")))
+        end
+        Refresh()
+        return true
+    end
 end)()
 
 SLASH_AREYOUPREPARED1 = "/ayp"

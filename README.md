@@ -13,6 +13,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff. Click it to use the item.
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
+- **Recipes:** shift-click a profession recipe into the add field to put its reagents on a list, multiplied by how many you want to craft.
 - **Sharing:** post a list to raid, party, guild or whisper chat, send it straight to a friend who has the addon, or export it as a text string.
 - **Presets:** a library of ready-made leveling and raid lists for every class. Load only what you want.
 - **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
@@ -34,6 +35,8 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Post to chat:** right-click a list > *Raid*, *Party*, *Guild*, *Whisper <target>* or *Whisper...* posts it as readable lines with item links and amounts. Anyone can read it, no addon needed.
 - **Send list:** right-click a list > *Send to <target>* / *Send to...* sends it to a player who has Are You Prepared? too. They get a prompt and the list is added as a copy when they accept.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
+- **Recipes:** open your profession window, click into the add field and shift-click a recipe. Enter in *Qty* how many you want to craft and click *Add*: the reagents go on the list in the right amounts.
+- **Need 0** keeps an item on the list without counting it as missing.
 - **Presets...** (bottom of the sidebar) opens a library of ready-made lists for every class (leveling and raid). Pick a class, then a preset. Nothing is added until you load a preset; loading adds a copy in its own folder, and addon updates never change lists you loaded.
 
 ## Status
