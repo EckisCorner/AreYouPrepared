@@ -537,7 +537,7 @@ local function ShowPrompt(title, default, withInput, onOK, itemMode)
         prompt.edit:SetScript("OnEnterPressed", accept)
         prompt.edit:SetScript("OnEscapePressed", function() prompt:Hide() end)
         local function dropItem()
-            if not prompt.itemMode then return end
+            if prompt.itemMode ~= true then return end
             local kind, id, link = GetCursorInfo()
             if kind == "item" and id then
                 ClearCursor()
@@ -551,6 +551,12 @@ local function ShowPrompt(title, default, withInput, onOK, itemMode)
     prompt.itemMode = itemMode
     prompt:SetPoint("CENTER", frame, "CENTER")
     prompt.text:SetText(title)
+    -- room for titles over several lines (e.g. a hint in a second line)
+    local th = prompt.text:GetStringHeight() or 14
+    if type(th) ~= "number" or th < 14 then th = 14 end
+    prompt.edit:ClearAllPoints()
+    prompt.edit:SetPoint("TOP", prompt.text, "BOTTOM", 0, -10)
+    prompt:SetHeight(math.max(110, 96 + th - 14))
     prompt.withInput, prompt.onOK = withInput, onOK
     prompt.edit:SetShown(withInput)
     prompt.edit:SetText(default or "")
@@ -1582,13 +1588,17 @@ local function CreateMainFrame()
     Skin("CloseButton", frame.CloseButton)
 
     function frame.NewList()
-        ShowPrompt("Name of the new list:", "", true, function(name)
+        -- shift-click a profession recipe into the name field: a reagent list for that recipe
+        ShowPrompt("Name of the new list:\n|cff888888or shift-click a recipe in your profession window|r", "", true, function(name)
+            if frame.AddRecipe and frame.AddRecipe(name) then return end
+            name = strtrim(name:match("|h%[(.-)%]|h") or name)
+            if name == "" then return end
             if DB.lists[name] then Print("A list named '" .. name .. "' already exists."); return end
             DB.lists[name] = { items = {} }
             SelectOnly(name)
             offset = 0
             Refresh()
-        end)
+        end, "recipe")
     end
 
     -- Export / import: "AYP2;Name;id:need,id:need" per list, lists joined by "##".
@@ -2655,7 +2665,7 @@ local function CreateMainFrame()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Add item")
         GameTooltip:AddLine("Drop an item from your bags here, shift-click an item into this field, or type a name or item ID.", 1, 1, 1, true)
-        GameTooltip:AddLine("Recipe: shift-click a recipe in the profession window into this field. Qty = how many you want to craft. Add makes a list for the recipe (folder Recipes) with its reagents; the craft count is the list's factor.", 0.6, 0.85, 1, true)
+        GameTooltip:AddLine("Recipes get their own list: '+ New list...' and shift-click the recipe into the name field.", 0.6, 0.85, 1, true)
         GameTooltip:Show()
     end)
     drop:SetScript("OnLeave", GameTooltip_Hide)
@@ -2729,8 +2739,9 @@ local function CreateMainFrame()
         local text = frame.itemBox:GetText() or ""
         local qtyText = strtrim(frame.qtyBox:GetText() or "")
         local qty = qtyText:match("^%d+$") and tonumber(qtyText) or nil
-        -- a profession recipe (shift-click it in the profession window): Qty = number of crafts
-        if frame.AddRecipe and frame.AddRecipe(text, qty) then
+        -- a profession recipe doesn't go here: recipes make their own list
+        if frame.IsRecipeLink and frame.IsRecipeLink(text) then
+            Print("Recipes get their own list: click '+ New list...' and shift-click the recipe into the name field.")
             frame.itemBox:SetText(""); frame.itemBox:ClearFocus()
             return
         end
@@ -4688,7 +4699,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         frame.UpdateAction, frame.ActionTooltip = UpdateAction, ActionTooltip
         frame.CollectMenu = AH.CollectMenu
         frame.PostMenuEntries, frame.PostCommand, frame.SendList = AH.PostMenuEntries, AH.PostCommand, AH.SendList
-        frame.AddRecipe = AH.AddRecipe
+        frame.AddRecipe, frame.IsRecipeLink = AH.AddRecipe, AH.IsRecipeLink
         pcall(AH.CreateOptions)
         frame.StashTooltip = StashTooltip
         frame.DoStash = function()
@@ -4953,31 +4964,31 @@ end)
     end)
 end)()
 
--- Recipes: shift-click a recipe in the profession window into the add field; Add makes
--- a list named after the recipe (folder "Recipes") with the reagents for one craft and
--- Qty as the list factor. Reagent variants become alternatives; optional ones are skipped.
+-- Recipes: + New list..., then shift-click a recipe in the profession window into the
+-- name field: a list named after the recipe (folder "Recipes") with the reagents for one
+-- craft; the craft count is the list factor. Variants become alternatives; optional
+-- reagents are skipped. The add row only adds items to the current list.
 ;(function()
     local function RecipeID(text)
         if type(text) ~= "string" then return nil end
         local kind, id = text:match("|H(%a+):(%d+)")
         if kind == "enchant" or kind == "spell" or kind == "trade" then return tonumber(id) end
     end
-    AH.AddRecipe = function(text, crafts)
+    AH.IsRecipeLink = function(text) return RecipeID(text) ~= nil end
+    AH.AddRecipe = function(text)
         local recipeID = RecipeID(text)
         if not recipeID then return false end
-        crafts = math.max(1, crafts or 1)
         local ok, sch = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
         if not (ok and type(sch) == "table" and type(sch.reagentSlotSchematics) == "table") then
             Print("Couldn't read that recipe. Open the profession window and shift-click the recipe again.")
             return true
         end
-        -- a list for this recipe already exists: craft more of it (raise its factor)
+        -- a list for this recipe already exists: open it instead of making a second one
         for lname, l in pairs(DB.lists) do
             if l.recipe == recipeID then
-                l.factor = (l.factor or 1) + crafts
                 l.product = l.product or sch.outputItemID
                 SelectOnly(lname)
-                Print(("'%s' is now ×%d."):format(lname, l.factor))
+                Print(("There already is a list for this recipe: '%s'. Set how many to craft in the × field of the Total row."):format(lname))
                 Refresh(); if frame.BuildMenu then frame.BuildMenu() end
                 return true
             end
@@ -5004,10 +5015,10 @@ end)()
         local name, n = base, 2
         while DB.lists[name] do name = base .. " (" .. n .. ")"; n = n + 1 end   -- never overwrite a list
         local yield = ((sch.quantityMin or 1) + (sch.quantityMax or sch.quantityMin or 1)) / 2
-        DB.lists[name] = { items = items, recipe = recipeID, group = "Recipes", factor = (crafts ~= 1) and crafts or nil,
+        DB.lists[name] = { items = items, recipe = recipeID, group = "Recipes",
             product = sch.outputItemID, yield = (yield > 0) and yield or 1 }
         SelectOnly(name)
-        Print(("New list '%s' (×%d): %s per craft."):format(name, crafts, table.concat(names, ", ")))
+        Print(("New list '%s': %s per craft. Set how many to craft in the × field of the Total row."):format(name, table.concat(names, ", ")))
         Refresh(); if frame.BuildMenu then frame.BuildMenu() end
         return true
     end

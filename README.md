@@ -13,7 +13,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff you carry the item for. Click it to use the item.
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
-- **Recipes:** shift-click a profession recipe into the add field to get a reagent list for it, multiplied by how many you want to craft.
+- **Recipes:** shift-click a profession recipe into the name of a new list to get its reagents; the factor sets how many you craft.
 - **Sharing:** post a list to raid, party, guild or whisper chat, send it straight to a friend who has the addon, or export it as a text string.
 - **Presets:** a library of ready-made leveling and raid lists for every class. Load only what you want.
 - **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
@@ -35,7 +35,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Post to chat:** right-click a list > *Raid*, *Party*, *Guild*, *Whisper <target>* or *Whisper...* posts it as readable lines with item links and amounts. Anyone can read it, no addon needed.
 - **Send list:** right-click a list > *Send to <target>* / *Send to...* sends it to a player who has Are You Prepared? too. They get a prompt and the list is added as a copy when they accept.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
-- **Recipes:** open your profession window, click into the add field and shift-click a recipe. Enter in *Qty* how many you want to craft and click *Add*: a new list named after the recipe (folder *Recipes*) holds the reagents for one craft, and the craft count is its factor. Adding the same recipe again raises the factor. The Total row then also shows the **profit**: sale value of the crafted items minus 5% auction house cut and all reagents (hover for details, needs TSM or Auctionator prices).
+- **Recipes:** open your profession window, click *+ New list...* and shift-click a recipe into the name field. You get a list named after the recipe (folder *Recipes*) with the reagents for one craft; enter how many you want to craft in the *×* field of the Total row. The Total row then also shows the **profit**: sale value of the crafted items minus 5% auction house cut and all reagents (hover for details, needs TSM or Auctionator prices).
 - **Need 0** keeps an item on the list without counting it as missing.
 - **Factor:** the small *×* field in the Total row (under Need) multiplies every Need of the list (e.g. 2 for two raid nights). Your entered values stay and each row shows the multiplied amount next to it; 1 restores them. With several lists shown: right-click a list > *Factor*.
 - **Presets...** (bottom of the sidebar) opens a library of ready-made lists for every class (leveling and raid). Pick a class, then a preset. Nothing is added until you load a preset; loading adds a copy in its own folder, and addon updates never change lists you loaded.
