@@ -7,6 +7,7 @@
 - New: **Need 0**. An item with Need 0 stays on the list but never counts as missing, so nothing restocks it and it isn't posted to chat. Buff items with Need 0 still show on the buff bar.
 - Faster **Withdraw** and **Deposit** at the bank: all whole stacks move at once instead of one every quarter second. Afterwards AYP checks what is really left and moves the rest, so nothing is skipped.
 - Faster **Collect** and **Attach** at the mailbox: the next stack follows as soon as the previous one has arrived, instead of after a fixed pause.
+- Less CPU: item counts come from a single pass over your bags for all items, instead of one pass per item.
 - Changed: the buff bar only shows a missing buff when you carry the item (or one of its alternatives) in your bags.
 
 ## 1.5.0

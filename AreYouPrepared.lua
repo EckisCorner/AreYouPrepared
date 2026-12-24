@@ -62,7 +62,23 @@ end
 local function CountItemRaw(itemID)
     local bags = GetItemCountRaw(itemID, false) or 0
     local all = GetItemCountRaw(itemID, true) or bags
-    local scanned = ScanBags(itemID) + ScanContainer(KEYRING, itemID)
+    -- one pass over bags + keyring counts every item; shared by all items until the
+    -- cache is cleared (next frame or bag event), instead of one pass per item
+    local totals = countCache.__bags
+    if not totals then
+        totals = {}
+        local bags = CarriedBags()
+        bags[#bags + 1] = KEYRING
+        for _, bag in ipairs(bags) do
+            local ok, n = pcall(GetNumSlots, bag)
+            for slot = 1, (ok and n or 0) do
+                local id = GetSlotItemID(bag, slot)
+                if id then totals[id] = (totals[id] or 0) + SlotCount(bag, slot) end
+            end
+        end
+        countCache.__bags = totals
+    end
+    local scanned = totals[itemID] or 0
     local carried = math.max(bags, scanned)
     local bank = math.max(0, all - bags)
     return carried, bank
