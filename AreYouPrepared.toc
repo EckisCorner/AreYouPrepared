@@ -8,4 +8,5 @@
 ## OptionalDeps: EllesmereUI, TradeSkillMaster, Auctionator, AltsForever
 ## SavedVariables: AreYouPreparedDB
 
+Presets.lua
 AreYouPrepared.lua

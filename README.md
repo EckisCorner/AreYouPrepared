@@ -14,6 +14,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
 - **Sharing:** export and import lists as a text string.
+- **Presets:** a library of ready-made leveling and raid lists for every class. Load only what you want.
 - **Per character:** each character keeps its own selection of lists; the lists themselves are shared.
 - **Optional:** Alts Forever shows what your alts carry, TSM or Auctionator show the cost of what's missing.
 
@@ -31,6 +32,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - Tick the checkbox next to several lists to view them combined. Which lists are ticked is saved per character; the lists themselves are shared by all your characters.
 - **Folders:** drag a list onto a folder to put it in, drag lists and folders to reorder them. Right-click a list > *Move to folder* / *New folder...*. Right-click a folder to rename or delete it (its lists are kept). Click a folder to fold it. An empty list you fill with *Add equipment set...* moves into a *Gear* folder.
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
+- **Presets...** (bottom of the sidebar) opens a library of ready-made lists for every class (leveling and raid). Pick a class, then a preset. Nothing is added until you load a preset; loading adds a copy in its own folder, and addon updates never change lists you loaded.
 
 ## Status
 - Green check: you carry enough in your bags.

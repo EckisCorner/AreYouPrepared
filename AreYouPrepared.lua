@@ -1523,46 +1523,99 @@ local function CreateMainFrame()
         if #parts == 0 then return end
         ShowPrompt("Copy with Ctrl+C:", table.concat(parts, "##"), true, function() end)
     end
+    -- parse list strings into new lists (never overwrites: name clashes get " (2)");
+    -- folder: optional folder for the new lists. Returns the new list names.
+    function frame.ImportString(text, folder)
+        local imported = {}
+        -- each list starts with "AYP<n>"; name and items are split by ";" (new) or "|" (old)
+        text = text:gsub("||", "|")
+        local starts = {}
+        for pos in text:gmatch("()AYP%d") do starts[#starts + 1] = pos end
+        for i, st in ipairs(starts) do
+            local chunk = text:sub(st, (starts[i + 1] or 0) - 1)
+            local name, body = chunk:match("^AYP%d+[;|]?(.-)[;|]([%d:,/%s]+)")
+            if name then
+                name = strtrim(name)
+                if name == "" then name = "Imported" end
+                local base, n = name, 2
+                while DB.lists[name] do name = base .. " (" .. n .. ")"; n = n + 1 end
+                local items = {}
+                -- "main/sub/sub:need" (substitutes optional)
+                for ids, need in body:gmatch("([%d/]+):(%d+)") do
+                    local e
+                    for id in ids:gmatch("%d+") do
+                        if not e then
+                            e = { id = tonumber(id), need = math.max(1, tonumber(need)) }
+                        else
+                            e.subs = e.subs or {}
+                            e.subs[#e.subs + 1] = tonumber(id)
+                        end
+                    end
+                    if e then items[#items + 1] = e end
+                end
+                DB.lists[name] = { items = items, group = folder }
+                imported[#imported + 1] = name
+            end
+        end
+        return imported
+    end
+    function frame.ShowImported(imported)
+        if #imported == 0 then Print("That doesn't look like a list string."); return end
+        DB.selected = {}
+        for _, name in ipairs(imported) do DB.selected[name] = true end
+        DB.current, offset = imported[1], 0
+        Print("Imported: " .. table.concat(imported, ", "))
+        Refresh()
+    end
     function frame.ImportLists()
         ShowPrompt("Paste a list string (Ctrl+V):", "", true, function(text)
-            local imported = {}
-            -- each list starts with "AYP<n>"; name and items are split by ";" (new) or "|" (old)
-            text = text:gsub("||", "|")
-            local starts = {}
-            for pos in text:gmatch("()AYP%d") do starts[#starts + 1] = pos end
-            for i, st in ipairs(starts) do
-                local chunk = text:sub(st, (starts[i + 1] or 0) - 1)
-                local name, body = chunk:match("^AYP%d+[;|]?(.-)[;|]([%d:,/%s]+)")
-                if name then
-                    name = strtrim(name)
-                    if name == "" then name = "Imported" end
-                    local base, n = name, 2
-                    while DB.lists[name] do name = base .. " (" .. n .. ")"; n = n + 1 end
-                    local items = {}
-                    -- "main/sub/sub:need" (substitutes optional)
-                    for ids, need in body:gmatch("([%d/]+):(%d+)") do
-                        local e
-                        for id in ids:gmatch("%d+") do
-                            if not e then
-                                e = { id = tonumber(id), need = math.max(1, tonumber(need)) }
-                            else
-                                e.subs = e.subs or {}
-                                e.subs[#e.subs + 1] = tonumber(id)
-                            end
-                        end
-                        if e then items[#items + 1] = e end
-                    end
-                    DB.lists[name] = { items = items }
-                    imported[#imported + 1] = name
-                end
-            end
-            if #imported == 0 then Print("That doesn't look like a list string."); return end
-            DB.selected = {}
-            for _, name in ipairs(imported) do DB.selected[name] = true end
-            DB.current, offset = imported[1], 0
-            Print("Imported: " .. table.concat(imported, ", "))
-            Refresh()
+            frame.ShowImported(frame.ImportString(text))
         end)
+    end
+    -- Preset library (Presets.lua): ships with the addon, but nothing is added to your
+    -- lists until you load a preset. Loading makes a copy; updates never touch it.
+    local function LoadPreset(p)
+        local n = select(2, p.data:gsub("AYP%d", ""))
+        ShowPrompt(("Load '%s'?\n%s\nAdds %d list(s) in the folder '%s'."):format(p.name, p.desc or "", n, p.folder or p.name), nil, false, function()
+            local imported = frame.ImportString(p.data, p.folder or p.name)
+            if #imported > 0 then
+                DB.presetsLoaded = DB.presetsLoaded or {}
+                DB.presetsLoaded[p.id] = true
+            end
+            frame.ShowImported(imported)
+        end)
+    end
+    -- two levels: classes first, then that class's presets
+    function frame.ChoosePreset(category)
+        local presets = AreYouPreparedPresets or {}
+        if #presets == 0 then Print("No presets available."); return end
+        local cats, byCat = {}, {}
+        for _, p in ipairs(presets) do
+            local c = p.category or "Other"
+            if not byCat[c] then byCat[c] = {}; cats[#cats + 1] = c end
+            table.insert(byCat[c], p)
+        end
+        table.sort(cats)
+        if category and byCat[category] then
+            local m = { { "|cffffd100" .. category .. " presets|r" } }
+            local list = byCat[category]
+            table.sort(list, function(a, b) return a.name < b.name end)
+            for _, p in ipairs(list) do
+                local done = DB.presetsLoaded and DB.presetsLoaded[p.id]
+                m[#m + 1] = { p.name .. (done and "  |cff888888(loaded)|r" or ""), function() LoadPreset(p) end }
+            end
+            m[#m + 1] = { "|cff888888< Back|r", function() frame.ChoosePreset() end }
+            ShowContextMenu(nil, m)
+            return
+        end
+        local m = { { "|cffffd100Presets (loading adds a copy)|r" } }
+        for _, c in ipairs(cats) do
+            local loaded = 0
+            for _, p in ipairs(byCat[c]) do if DB.presetsLoaded and DB.presetsLoaded[p.id] then loaded = loaded + 1 end end
+            m[#m + 1] = { ("%s  |cff888888(%d%s)|r  >"):format(c, #byCat[c], loaded > 0 and (", " .. loaded .. " loaded") or ""),
+                function() frame.ChoosePreset(c) end }
+        end
+        ShowContextMenu(nil, m)
     end
 
     -- List selector: dropdown button + self-made menu
@@ -2040,7 +2093,7 @@ local function CreateMainFrame()
     end)
     function frame.BuildMenu()
         local rows = MenuRows()
-        local avail = (menu:GetHeight() or 0) - 3 - 4 * 20
+        local avail = (menu:GetHeight() or 0) - 3 - 5 * 20
         MENU_ROWS = (#rows * 20 <= avail) and #rows or math.max(3, math.floor((avail - 14) / 20))
         local maxScroll = math.max(0, #rows - MENU_ROWS)
         menu.scroll = math.min(menu.scroll, maxScroll)
@@ -2095,6 +2148,7 @@ local function CreateMainFrame()
                 { "+ New list...", function() frame.NewList() end },
                 { "Add equipment set...", function() ChooseEquipmentSet() end },
                 { "Import list...", function() frame.ImportLists() end },
+                { "Presets...", function() frame.ChoosePreset() end },
                 { "Export shown list(s)...", function() frame.ExportLists() end },
             }
             for i, def in ipairs(entries) do

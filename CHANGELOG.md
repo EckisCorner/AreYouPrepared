@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.4.0
+- New: preset library (sidebar > Presets...). Ready-made leveling and raid lists for all nine classes: 21 presets with 79 lists. Pick a class, then a preset; loading adds a copy in its own folder. Nothing is added until you load a preset, and updates never change lists you already loaded.
+
 ## 1.3.1
 - Buff bar: with several of an item with charges in your bags (e.g. Wizard Oil), a click uses the one with the fewest charges left.
 
