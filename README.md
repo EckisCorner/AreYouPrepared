@@ -66,7 +66,7 @@ Under the tracker, an icon appears for each flask, elixir, buff food, scroll or 
 ## Helper buttons (bottom right of the window)
 - **Bank open:** **Withdraw** takes what you're missing from the bank, **Deposit** puts list items into the bank.
 - **Vendor open:** **Buy** buys what's missing (if the vendor sells it).
-- **Mailbox open:** **Attach** adds list items to a mail (also works with TSM's mail window).
+- **Mailbox open:** **Collect** takes what's missing from your bags out of the mail (whole stacks; cash-on-delivery mails are skipped). Whether bank items count as owned (default: only your bags) is set in the settings or with a right-click on Collect. **Attach** adds list items to a mail. Both also work with TSM's mail window.
 - **Auction House open:** click a row to search for that item. **Restock** buys what's missing (bank stock counts as covered), one item after the other:
   - it searches the auction house and picks the cheapest offer, also among an item's alternatives;
   - a window shows amount, price and how it compares to the usual price (TSM market value, else Auctionator, else what you paid last time);
@@ -81,6 +81,7 @@ Under the tracker, an icon appears for each flask, elixir, buff food, scroll or 
 | `/ayp` | Open / close the window |
 | `/ayp tracker` | Show / hide the tracker |
 | `/ayp minimap` | Show / hide the minimap icon |
+| `/ayp settings` | Open the settings (also under Options > AddOns) |
 | `/ayp <list name>` | Print that list's status to chat (handy in a macro) |
 
 Right-click the minimap icon to toggle **Missing only**.

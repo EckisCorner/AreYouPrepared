@@ -2525,7 +2525,14 @@ local function CreateMainFrame()
     frame.actionBtn:SetHeight(22)
     frame.actionBtn:SetPoint("BOTTOMRIGHT", -24, 12)
     frame.actionBtn:Hide()
-    frame.actionBtn:SetScript("OnClick", function() if frame.DoAction then frame.DoAction() end end)
+    frame.actionBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    frame.actionBtn:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then
+            if self.mode == "inbox" and frame.CollectMenu then frame.CollectMenu() end
+            return
+        end
+        if frame.DoAction then frame.DoAction() end
+    end)
     frame.actionBtn:SetScript("OnEnter", function(self) if frame.ActionTooltip then frame.ActionTooltip(self) end end)
     frame.actionBtn:SetScript("OnLeave", GameTooltip_Hide)
     -- "Stash in bank": next to "Take from bank" while the bank is open
@@ -4152,6 +4159,160 @@ AH.Tooltip = function(self)
 end
 end)()
 
+-- Mailbox: take what's missing from the bags out of the mail (whole stacks, COD mails skipped)
+;(function()
+    local function InboxPlan()
+        local plan, groups = {}, {}
+        -- setting: count bank stock as owned (default off: only the bags count)
+        for _, m in ipairs(MissingFromBags()) do
+            local left = m.missing - (DB.collectCountsBank and m.bank or 0)
+            if left > 0 then groups[#groups + 1] = { left = left, set = m.set } end
+        end
+        if #groups == 0 or not GetInboxNumItems then return plan end
+        for i = 1, (GetInboxNumItems() or 0) do
+            local cod = select(6, GetInboxHeaderInfo(i))
+            if not (cod and cod > 0) then
+                for a = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+                    local _, itemID, _, count = GetInboxItem(i, a)
+                    if itemID then
+                        for _, g in ipairs(groups) do
+                            if g.set[itemID] and g.left > 0 then
+                                plan[#plan + 1] = { i = i, a = a, id = itemID, count = count or 1 }
+                                g.left = g.left - (count or 1)
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return plan
+    end
+    AH.InboxPlan = InboxPlan
+    local busy = false
+    AH.CollectMail = function()
+        if busy then return end
+        if #InboxPlan() == 0 then Print("Nothing missing from your bags is in your mail."); return end
+        busy = true
+        local taken, steps = 0, 0
+        local function finish(msg)
+            busy = false
+            Print(msg or ("Took %d stack(s) from the mail."):format(taken))
+            QueueRefresh()
+        end
+        local function step()
+            steps = steps + 1
+            if not mailOpen then return finish("Mailbox closed. Took " .. taken .. " stack(s).") end
+            ClearCountCache()
+            local p = InboxPlan()[1]
+            if not p or steps > 80 then return finish() end
+            if not FreeBagSlot() then return finish(("Your bags are full. Took %d stack(s)."):format(taken)) end
+            TakeInboxItem(p.i, p.a)
+            taken = taken + 1
+            -- wait until the attachment has left the mail, then give the bags a moment
+            local waited = 0
+            local function wait()
+                waited = waited + 0.2
+                local _, still = GetInboxItem(p.i, p.a)
+                if still == p.id and waited < 3 then C_Timer.After(0.2, wait)
+                else C_Timer.After(0.4, step) end
+            end
+            C_Timer.After(0.2, wait)
+        end
+        step()
+    end
+    AH.CollectMenu = function()
+        ShowContextMenu(nil, {
+            { "|cffffd100Collect counts as owned|r" },
+            { (DB.collectCountsBank and "   " or "|cff33dd55>|r ") .. "Only items in your bags", function() DB.collectCountsBank = nil end },
+            { (DB.collectCountsBank and "|cff33dd55>|r " or "   ") .. "Bags and bank", function() DB.collectCountsBank = true end },
+            { "|cff888888More settings...|r", function() AH.OpenOptions() end },
+        })
+    end
+    AH.CollectTooltip = function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Collect (take what's missing from the mail)")
+        local per, order = {}, {}
+        for _, p in ipairs(InboxPlan()) do
+            if not per[p.id] then per[p.id] = 0; order[#order + 1] = p.id end
+            per[p.id] = per[p.id] + p.count
+        end
+        for _, id in ipairs(order) do GameTooltip:AddDoubleLine(ItemName(id), per[id], 1, 1, 1, 1, 1, 1) end
+        if #order == 0 then GameTooltip:AddLine("Nothing missing from your bags is in your mail.", 0.7, 0.7, 0.7)
+        else GameTooltip:AddLine("Whole stacks only. Mails with cash on delivery are skipped.", 0.6, 0.6, 0.6, true) end
+        GameTooltip:AddLine(DB.collectCountsBank and "Bank items count as owned." or "Only your bags count, not the bank.", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Right-click to change.", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end
+end)()
+
+-- Settings page: Options > AddOns > Are You Prepared?  (also /ayp settings)
+;(function()
+    local panel, category
+    AH.CreateOptions = function()
+        if panel then return end
+        panel = CreateFrame("Frame", "AreYouPreparedOptions")
+        panel.name = "Are You Prepared?"
+        local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+        title:SetPoint("TOPLEFT", 16, -16)
+        title:SetText("Are You Prepared?")
+        local sub = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+        sub:SetText("Type /ayp to open the window.")
+        local boxes, y = {}, -64
+        local function Check(label, hint, get, set)
+            local cb = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+            cb:SetPoint("TOPLEFT", 14, y)
+            local text = (type(cb.Text) == "table" and cb.Text) or (type(cb.text) == "table" and cb.text)
+                or panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+            text:ClearAllPoints()
+            text:SetPoint("LEFT", cb, "RIGHT", 4, 1)
+            text:SetFontObject("GameFontHighlight")
+            text:SetText(label)
+            if hint then
+                local h = panel:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+                h:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -3)
+                h:SetText(hint)
+                y = y - 14
+            end
+            cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+            cb.get = get
+            boxes[#boxes + 1] = cb
+            y = y - 34
+        end
+        Check("Show the tracker", "The small window that lists only what's missing.",
+            function() return DB.tracker.shown and true or false end,
+            function(v) DB.tracker.shown = v; UpdateTracker() end)
+        Check("Show the buff bar", "Clickable icons under the tracker for missing buffs.",
+            function() return DB.tracker.buffs ~= false end,
+            function(v) DB.tracker.buffs = v; UpdateBuffBar() end)
+        Check("Show the minimap icon", nil,
+            function() return not (DB.minimap and DB.minimap.hide) end,
+            function(v) DB.minimap = DB.minimap or {}; DB.minimap.hide = not v; if mmButton then mmButton:SetShown(v) end end)
+        Check("Collect: count bank items as owned",
+            "Off: Collect takes from the mail what's missing in your bags. On: the bank counts too.",
+            function() return DB.collectCountsBank and true or false end,
+            function(v) DB.collectCountsBank = v or nil end)
+        panel:SetScript("OnShow", function()
+            for _, cb in ipairs(boxes) do cb:SetChecked(cb.get()) end
+        end)
+        if Settings and Settings.RegisterCanvasLayoutCategory then
+            category = Settings.RegisterCanvasLayoutCategory(panel, panel.name)
+            Settings.RegisterAddOnCategory(category)
+        elseif InterfaceOptions_AddCategory then
+            InterfaceOptions_AddCategory(panel)
+        end
+    end
+    AH.OpenOptions = function()
+        AH.CreateOptions()
+        if category and Settings and Settings.OpenToCategory then
+            Settings.OpenToCategory(category:GetID())
+        elseif InterfaceOptionsFrame_OpenToCategory then
+            InterfaceOptionsFrame_OpenToCategory(panel)
+        end
+    end
+end)()
+
 local function UpdateAction()
     local b = frame.actionBtn
     if frame.stashBtn then
@@ -4160,6 +4321,7 @@ local function UpdateAction()
         -- missing when another UI such as TSM handles the mail)
         local mailUp = mailOpen and not merchantOpen and ((MailFrame and MailFrame:IsVisible()) or SendTabOpen())
         if mailOpen and not mailUp and not (MailFrame and MailFrame:IsVisible()) and not TSMMailOpen() then mailOpen = false end
+        frame.mailUp = mailUp
         sb.mode = bankOpen and "bank" or (mailUp and "mail" or nil)
         sb:SetText(sb.mode == "mail" and "Attach" or "Deposit")
         sb:SetShown(sb.mode ~= nil)
@@ -4168,8 +4330,8 @@ local function UpdateAction()
         b:SetWidth(80)
         sb:ClearAllPoints()
         if sb.mode == "mail" then
-            sb:SetWidth(80)
-            sb:SetPoint("BOTTOMRIGHT", -24, 12)
+            sb:SetWidth(70)
+            sb:SetPoint("RIGHT", b, "LEFT", -6, 0)
         else
             sb:SetWidth(70)
             sb:SetPoint("RIGHT", b, "LEFT", -6, 0)
@@ -4185,6 +4347,12 @@ local function UpdateAction()
         b:SetText("Buy")
         b:SetEnabled(true)
         b:Show()
+    elseif frame.mailUp then
+        b.mode = "inbox"
+        b:SetText("Collect")
+        b:SetWidth(80)
+        b:SetEnabled(true)
+        b:Show()
     elseif AH.IsOpen() then
         b.mode = "ah"
         b:SetText("Restock")
@@ -4198,6 +4366,7 @@ end
 
 local function ActionTooltip(self)
     if self.mode == "ah" then AH.Tooltip(self); return end
+    if self.mode == "inbox" then AH.CollectTooltip(self); return end
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     if self.mode == "bank" then
         local plan, total = BankPlan()
@@ -4279,13 +4448,16 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         CreateMinimapButton()
         UpdateTracker()
         frame.UpdateAction, frame.ActionTooltip = UpdateAction, ActionTooltip
+        frame.CollectMenu = AH.CollectMenu
+        pcall(AH.CreateOptions)
         frame.StashTooltip = StashTooltip
         frame.DoStash = function()
             if frame.stashBtn.mode == "mail" then AttachToMail() else StashInBank() end
         end
         frame.DoAction = function()
             local mode = frame.actionBtn.mode
-            if mode == "bank" then TakeFromBank() elseif mode == "ah" then AH.Start() else BuyFromVendor() end
+            if mode == "bank" then TakeFromBank() elseif mode == "ah" then AH.Start()
+            elseif mode == "inbox" then AH.CollectMail() else BuyFromVendor() end
         end
         ev:UnregisterEvent("ADDON_LOADED")
     else
@@ -4323,6 +4495,10 @@ SlashCmdList.AREYOUPREPARED = function(msg)
     end
     if msg:lower() == "tracker" then
         ToggleTracker()
+        return
+    end
+    if msg:lower() == "settings" or msg:lower() == "options" then
+        AH.OpenOptions()
         return
     end
     if msg:lower() == "minimap" then

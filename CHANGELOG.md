@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0
+- New: **Collect** button at the mailbox. Takes the list items you're missing out of your mail (whole stacks, cash-on-delivery mails are skipped) and stops when your bags are full.
+- New: settings page (Options > AddOns > Are You Prepared?, or `/ayp settings`): choose whether Collect counts bank items as owned (default: only your bags), and turn the tracker, buff bar and minimap icon on or off. Right-click Collect for the bank setting too.
+
 ## 1.4.0
 - New: preset library (sidebar > Presets...). Ready-made leveling and raid lists for all nine classes: 21 presets with 79 lists. Pick a class, then a preset; loading adds a copy in its own folder. Nothing is added until you load a preset, and updates never change lists you already loaded.
 
