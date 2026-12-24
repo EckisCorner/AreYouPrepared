@@ -888,6 +888,9 @@ local function CreateRow(i)
     r.need:SetBackdropBorderColor(1, 1, 1, 0.12)
     r.need:SetScript("OnEscapePressed", r.need.ClearFocus)
     Skin("Font", r.need)
+    -- with a list factor above 1: the multiplied amount, small and grey inside the cell
+    r.needEff = FS(r.need, "GameFontDisableSmall")
+    r.needEff:SetPoint("LEFT", 4, 0)
     r.price = FS(r, "GameFontHighlightSmall")
     r.price:SetJustifyH("RIGHT")
     r.bank = FS(r, "GameFontHighlightSmall")
@@ -1174,6 +1177,12 @@ function LayoutColumns()
     frame.sumLabel:SetPoint("LEFT", frame.sumRow, "LEFT", off.name + ICON_W, -2)
     frame.total:ClearAllPoints()
     frame.total:SetPoint("RIGHT", frame.sumRow, "LEFT", off.cost + ColW("cost"), -2)
+    if frame.factorBox then
+        frame.factorBox:ClearAllPoints()
+        frame.factorBox:SetPoint("LEFT", frame.sumRow, "LEFT", off.need, -2)
+        frame.factorBox:SetWidth(ColW("need"))
+        frame.factorBox:SetHeight(18)
+    end
     for _, r in ipairs(rows) do LayoutRow(r) end
     if frame.LayoutAddRow then frame.LayoutAddRow() end
     ApplyBounds()
@@ -1392,6 +1401,11 @@ function Refresh(layoutOnly)
             if price then total = total + price * buy else unknown = true end
         end
     end
+    if frame.factorBox then
+        local one = #SelectedNames() == 1 and DB.current and DB.lists[DB.current]
+        frame.factorBox:SetShown(one and true or false)
+        if one and not frame.factorBox:HasFocus() then frame.factorBox:SetText(tostring(one.factor or 1)) end
+    end
     if total > 0 or unknown then
         frame.total:SetText((total > 0 and Money(total) or "") ..
             (unknown and ((total > 0 and " + " or "") .. "|cff888888?|r") or ""))
@@ -1442,6 +1456,7 @@ function Refresh(layoutOnly)
                 r.price:SetText("")
             end
             if not r.need:HasFocus() then r.need:SetText(entry.base or entry.need) end
+            r.needEff:SetText((entry.base and entry.base ~= entry.need) and ("=" .. entry.need) or "")
             r:Show()
         else
             r:Hide()
@@ -2476,6 +2491,50 @@ local function CreateMainFrame()
     frame.sumLabel = FS(frame.sumRow, "GameFontNormalSmall")
     frame.sumLabel:SetText("Total")
     frame.total = FS(frame.sumRow, "GameFontHighlightSmall")
+    -- list factor (Total row, under Need): multiplies every Need of the shown list
+    do
+        local fb = CreateFrame("EditBox", nil, frame.sumRow, "BackdropTemplate")
+        fb:SetAutoFocus(false)
+        fb:SetNumeric(true)
+        fb:SetMaxLetters(3)
+        fb:SetFontObject("GameFontHighlightSmall")
+        fb:SetJustifyH("RIGHT")
+        fb:SetTextInsets(4, 5, 0, 0)
+        fb:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        fb:SetBackdropColor(1, 1, 1, 0.03)
+        fb:SetBackdropBorderColor(1, 1, 1, 0.12)
+        Skin("Font", fb)
+        fb.x = FS(fb, "GameFontDisableSmall")
+        fb.x:SetPoint("LEFT", 4, 0)
+        fb.x:SetText("×")
+        local function current() return DB.current and DB.lists[DB.current] end
+        fb:SetScript("OnTextChanged", function(self, userInput)
+            if not userInput then return end
+            local n = tonumber(strtrim(self:GetText() or ""))
+            local l = current()
+            if l and n and n >= 1 then
+                local f = (n ~= 1) and n or nil
+                if f ~= l.factor then l.factor = f; Refresh(); if frame.BuildMenu then frame.BuildMenu() end end
+            end
+        end)
+        fb:SetScript("OnEnterPressed", fb.ClearFocus)
+        fb:SetScript("OnEscapePressed", fb.ClearFocus)
+        fb:SetScript("OnEditFocusGained", function(self) self:SetBackdropBorderColor(1, 1, 1, 0.45); self:HighlightText() end)
+        fb:SetScript("OnEditFocusLost", function(self)
+            self:SetBackdropBorderColor(1, 1, 1, 0.12)
+            local l = current()
+            self:SetText(tostring(l and l.factor or 1))
+        end)
+        fb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Factor")
+            GameTooltip:AddLine("Multiplies every Need of this list, e.g. 2 for two raid nights. The Need values you entered stay as they are; 1 restores them.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        fb:SetScript("OnLeave", GameTooltip_Hide)
+        fb:SetScript("OnTabPressed", function(self) self:ClearFocus() end)
+        frame.factorBox = fb
+    end
     LayoutColumns()
     frame.total:SetJustifyH("RIGHT")
     frame.prepared = CreateFrame("Frame", nil, frame.listArea)
