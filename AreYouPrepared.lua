@@ -3093,7 +3093,7 @@ local function MissingBuffs()
             local bi = BuffInfo(id)
             if bi then info = info or bi end
         end
-        if info and e.need > 0 then
+        if info then   -- Need 0 items stay on the buff bar (Ecki's wish)
             local active = false
             for _, id in ipairs(ids) do
                 local bi = BuffInfo(id)
