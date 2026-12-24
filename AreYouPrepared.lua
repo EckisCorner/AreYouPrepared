@@ -1401,6 +1401,45 @@ function Refresh(layoutOnly)
             if price then total = total + price * buy else unknown = true end
         end
     end
+    if frame.profit then
+        local l = #SelectedNames() == 1 and DB.current and DB.lists[DB.current]
+        local d
+        if l and l.product then
+            local f = l.factor or 1
+            d = { product = l.product, count = (l.yield or 1) * f, cost = 0 }
+            for _, e in ipairs(l.items) do
+                local best
+                for _, id in ipairs(GroupIDs(e)) do
+                    local p = UnitPrice(id)
+                    if p and (not best or p < best) then best = p end
+                end
+                if best then d.cost = d.cost + best * e.need * f elseif e.need > 0 then d.unknown = true end
+            end
+            local sp
+            if TSM_API and TSM_API.GetCustomPriceValue then
+                local ok, v = pcall(TSM_API.GetCustomPriceValue, "first(DBMinBuyout, DBMarket)", "i:" .. l.product)
+                if ok and v and v > 0 then sp = v end
+            end
+            if not sp and Auctionator and Auctionator.API and Auctionator.API.v1 and Auctionator.API.v1.GetAuctionPriceByItemID then
+                local ok, v = pcall(Auctionator.API.v1.GetAuctionPriceByItemID, "AreYouPrepared", l.product)
+                if ok and v and v > 0 then sp = v end
+            end
+            if sp then
+                d.sell = sp * d.count
+                d.cut = d.sell * 0.05
+                if not d.unknown then d.profit = d.sell - d.cut - d.cost end
+            end
+        end
+        frame.profit.data = d
+        if d then
+            local txt = d.profit and ((d.profit >= 0 and "|cff33dd55+" or "|cffff4d4d-") .. Money(math.abs(d.profit)) .. "|r") or "|cff888888?|r"
+            frame.profit.text:SetText("|cff888888Profit|r " .. txt)
+            frame.profit:SetWidth(frame.profit.text:GetStringWidth() + 2)
+            frame.profit:Show()
+        else
+            frame.profit:Hide()
+        end
+    end
     if frame.factorBox then
         local one = #SelectedNames() == 1 and DB.current and DB.lists[DB.current]
         frame.factorBox:SetShown(one and true or false)
@@ -2491,6 +2530,25 @@ local function CreateMainFrame()
     frame.sumLabel = FS(frame.sumRow, "GameFontNormalSmall")
     frame.sumLabel:SetText("Total")
     frame.total = FS(frame.sumRow, "GameFontHighlightSmall")
+    -- recipe lists: what the crafted items sell for and the profit against all reagents
+    frame.profit = CreateFrame("Frame", nil, frame.sumRow)
+    frame.profit:SetHeight(18)
+    frame.profit:SetPoint("LEFT", frame.sumLabel, "RIGHT", 10, 0)
+    frame.profit.text = FS(frame.profit, "GameFontHighlightSmall")
+    frame.profit.text:SetPoint("LEFT")
+    frame.profit:SetScript("OnEnter", function(self)
+        local d = self.data
+        if not d then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Recipe profit")
+        GameTooltip:AddDoubleLine(("%s x%s"):format(ItemName(d.product), d.count), d.sell and Money(d.sell) or "?", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Auction house cut (5%)", d.sell and ("-" .. Money(d.cut)) or "?", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("All reagents", d.cost and (Money(d.cost) .. (d.unknown and " + ?" or "")) or "?", 1, 1, 1, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Profit", d.profit and ((d.profit >= 0 and "|cff33dd55+" or "|cffff4d4d-") .. Money(math.abs(d.profit)) .. "|r") or "?", 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddLine("Sale price: TSM min buyout or market value, else Auctionator. Reagents count in full (not only what you're missing), at their cheapest price.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    frame.profit:SetScript("OnLeave", GameTooltip_Hide)
     -- list factor (Total row, under Need): multiplies every Need of the shown list
     do
         local fb = CreateFrame("EditBox", nil, frame.sumRow, "BackdropTemplate")
@@ -4917,6 +4975,7 @@ end)()
         for lname, l in pairs(DB.lists) do
             if l.recipe == recipeID then
                 l.factor = (l.factor or 1) + crafts
+                l.product = l.product or sch.outputItemID
                 SelectOnly(lname)
                 Print(("'%s' is now ×%d."):format(lname, l.factor))
                 Refresh(); if frame.BuildMenu then frame.BuildMenu() end
@@ -4944,7 +5003,9 @@ end)()
         local base = ((sch.name and sch.name ~= "") and sch.name or ("Recipe " .. recipeID)):gsub("[|;#]", "/")
         local name, n = base, 2
         while DB.lists[name] do name = base .. " (" .. n .. ")"; n = n + 1 end   -- never overwrite a list
-        DB.lists[name] = { items = items, recipe = recipeID, group = "Recipes", factor = (crafts ~= 1) and crafts or nil }
+        local yield = ((sch.quantityMin or 1) + (sch.quantityMax or sch.quantityMin or 1)) / 2
+        DB.lists[name] = { items = items, recipe = recipeID, group = "Recipes", factor = (crafts ~= 1) and crafts or nil,
+            product = sch.outputItemID, yield = (yield > 0) and yield or 1 }
         SelectOnly(name)
         Print(("New list '%s' (×%d): %s per craft."):format(name, crafts, table.concat(names, ", ")))
         Refresh(); if frame.BuildMenu then frame.BuildMenu() end
