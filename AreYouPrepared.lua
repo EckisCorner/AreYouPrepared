@@ -3530,6 +3530,52 @@ local function RunQueue(steps, done)
     nextStep()
 end
 
+-- Fast bank moves (Withdraw/Deposit): each pass moves every whole stack at once, then
+-- waits until the server has unlocked all slots and plans again from what is really
+-- left. Moves that failed (e.g. two stacks aimed at the same slot) simply come back in
+-- the next pass. Splits need the cursor and a free slot, so only one per pass.
+-- planFn() -> plan, total; move(mv) does one move; finish(left) runs at the end.
+local FastMove = function(planFn, move, ok, finish)
+    local passes, stall, lastTotal = 0, 0, nil
+    local function AnyLocked()
+        for _, list in ipairs({ CarriedBags(), BankBags() }) do
+            for _, bag in ipairs(list) do
+                local okN, n = pcall(GetNumSlots, bag)
+                for slot = 1, (okN and n or 0) do
+                    if GetSlotItemID(bag, slot) and select(2, SlotInfo(bag, slot)) then return true end
+                end
+            end
+        end
+        return false
+    end
+    local pass
+    local function waitUnlocked(t)
+        if t > 2 or not AnyLocked() then C_Timer.After(0.15, pass); return end
+        C_Timer.After(0.05, function() waitUnlocked(t + 0.05) end)
+    end
+    function pass()
+        if not ok() then finish(nil); return end
+        local plan, total = planFn()
+        if #plan == 0 then finish(0); return end
+        if total == lastTotal then stall = stall + 1 else stall = 0 end
+        lastTotal = total
+        passes = passes + 1
+        if stall >= 2 or passes > 60 then finish(total); return end
+        if CursorHasItem and CursorHasItem() then ClearCursor() end
+        local moved = false
+        for _, mv in ipairs(plan) do
+            if mv.whole ~= false and not select(2, SlotInfo(mv.bag, mv.slot)) then move(mv); moved = true end
+        end
+        if not moved then
+            for _, mv in ipairs(plan) do
+                if mv.whole == false and not select(2, SlotInfo(mv.bag, mv.slot)) then move(mv); break end
+            end
+        end
+        C_Timer.After(0.1, function() waitUnlocked(0) end)
+    end
+    pass()
+end
+
 local function TakeFromBank()
     local plan, total = BankPlan()
     if DB.debug then
@@ -3543,21 +3589,19 @@ local function TakeFromBank()
     end
     if #plan == 0 then Print("Nothing missing that is in the bank."); return end
     Print(("Taking %d item(s) from the bank..."):format(total))
-    local steps = {}
-    for _, mv in ipairs(plan) do
-        steps[#steps + 1] = function()
-            if CursorHasItem and CursorHasItem() then ClearCursor() end
-            if mv.whole then
-                C_Container.UseContainerItem(mv.bag, mv.slot)
-            else
-                local fb, fs = FreeBagSlot()
-                if not fb then Print("Bags are full."); return end
-                C_Container.SplitContainerItem(mv.bag, mv.slot, mv.take)
-                C_Container.PickupContainerItem(fb, fs)
-            end
+    FastMove(BankPlan, function(mv)
+        if mv.whole then
+            C_Container.UseContainerItem(mv.bag, mv.slot)
+        else
+            local fb, fs = FreeBagSlot()
+            if not fb then return end
+            C_Container.SplitContainerItem(mv.bag, mv.slot, mv.take)
+            C_Container.PickupContainerItem(fb, fs)
         end
-    end
-    RunQueue(steps, function() QueueRefresh() end)
+    end, function() return bankOpen end, function(left)
+        if left and left > 0 then Print(("%d item(s) couldn't be taken from the bank (bags full?)."):format(left)) end
+        QueueRefresh()
+    end)
 end
 
 local function MerchantItem(i)
@@ -3662,21 +3706,12 @@ local function StashInBank()
     local plan, total = StashPlan()
     if #plan == 0 then Print("Nothing from the shown lists is in your bags."); return end
     Print(("Depositing %d item(s) in the bank..."):format(total))
-    local steps = {}
-    for _, mv in ipairs(plan) do
-        steps[#steps + 1] = function()
-            if not bankOpen then return end
-            if CursorHasItem and CursorHasItem() then ClearCursor() end
-            -- right-click with the bank open moves the stack into the bank (stacks up first)
-            if GetSlotItemID(mv.bag, mv.slot) == mv.id then C_Container.UseContainerItem(mv.bag, mv.slot) end
-        end
-    end
-    RunQueue(steps, function()
-        C_Timer.After(0.5, function()
-            local _, left = StashPlan()
-            if left > 0 and bankOpen then Print(("%d item(s) didn't fit into the bank."):format(left)) end
-            QueueRefresh()
-        end)
+    -- right-click with the bank open moves the stack into the bank (stacks up first)
+    FastMove(StashPlan, function(mv)
+        if GetSlotItemID(mv.bag, mv.slot) == mv.id then C_Container.UseContainerItem(mv.bag, mv.slot) end
+    end, function() return bankOpen end, function(left)
+        if left and left > 0 then Print(("%d item(s) didn't fit into the bank."):format(left)) end
+        QueueRefresh()
     end)
 end
 
