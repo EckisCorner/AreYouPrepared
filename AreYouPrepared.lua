@@ -218,18 +218,22 @@ end
 
 -- Merged entries of all selected lists. An item in several lists counts with its
 -- highest Need; editing Need writes to the list that supplies that value.
+-- A list's factor (list.factor, default 1) multiplies its Need values when counting;
+-- the entered values stay as they are (m.base), so factor 1 restores them.
 local function CombinedItems()
     local merged, order = {}, {}
     for _, lname in ipairs(SelectedNames()) do
+        local f = DB.lists[lname].factor or 1
         for _, e in ipairs(DB.lists[lname].items) do
             local m = merged[e.id]
+            local need = e.need * f
             if not m then
-                m = { id = e.id, need = e.need, src = e, srcList = lname, lists = { lname }, subs = {} }
+                m = { id = e.id, need = need, base = e.need, src = e, srcList = lname, lists = { lname }, subs = {} }
                 merged[e.id] = m
                 order[#order + 1] = m
             else
                 m.lists[#m.lists + 1] = lname
-                if e.need > m.need then m.need, m.src, m.srcList = e.need, e, lname end
+                if need > m.need then m.need, m.base, m.src, m.srcList = need, e.need, e, lname end
             end
             for _, sid in ipairs(e.subs or {}) do
                 if not tContains(m.subs, sid) then m.subs[#m.subs + 1] = sid end
@@ -908,8 +912,8 @@ local function CreateRow(i)
         -- 0 is allowed: the item stays on the list but never counts as missing
         local txt = strtrim(self:GetText() or "")
         local n = txt:match("^%d+$") and tonumber(txt)
-        if r.entry and n and n ~= r.entry.need then
-            r.entry.need = n
+        if r.entry and n and n ~= (r.entry.base or r.entry.need) then
+            r.entry.base = n
             if r.entry.src then r.entry.src.need = n end
             Refresh()
         end
@@ -917,7 +921,7 @@ local function CreateRow(i)
     r.need:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     r.need:SetScript("OnEditFocusLost", function(self)
         self:SetBackdropBorderColor(1, 1, 1, 0.12)
-        if r.entry then self:SetText(r.entry.need) end
+        if r.entry then self:SetText(r.entry.base or r.entry.need) end
         Refresh()
     end)
     r.need:SetScript("OnEditFocusGained", function(self)
@@ -1312,7 +1316,12 @@ function Refresh(layoutOnly)
     EnsureCurrent()
     local list = CurrentList()
     local sel = SelectedNames()
-    frame.dd:SetText(#sel > 0 and table.concat(sel, " + ") or "|cff888888(no list - create one here)|r")
+    local shown = {}
+    for i, n in ipairs(sel) do
+        local f = DB.lists[n] and DB.lists[n].factor
+        shown[i] = (f and f ~= 1) and (n .. " |cffffd100×" .. f .. "|r") or n
+    end
+    frame.dd:SetText(#sel > 0 and table.concat(shown, " + ") or "|cff888888(no list - create one here)|r")
     if frame.menu:IsShown() then frame.BuildMenu() end
 
     local items = CombinedItems()
@@ -1432,7 +1441,7 @@ function Refresh(layoutOnly)
             else
                 r.price:SetText("")
             end
-            if not r.need:HasFocus() then r.need:SetText(entry.need) end
+            if not r.need:HasFocus() then r.need:SetText(entry.base or entry.need) end
             r:Show()
         else
             r:Hide()
@@ -2103,6 +2112,14 @@ local function CreateMainFrame()
             for _, e in ipairs(frame.PostMenuEntries(name)) do m[#m + 1] = e end
         end
         m[#m + 1] = { "|cffffd100List|r" }
+        m[#m + 1] = { ("Factor: ×%d..."):format(list.factor or 1), function()
+            ShowPrompt("Multiply every Need in '" .. name .. "' by (1 = as entered):", tostring(list.factor or 1), true, function(v)
+                local f = tonumber(v)
+                if not f or f < 1 or f ~= math.floor(f) then Print("Enter a whole number, 1 or more."); return end
+                list.factor = (f ~= 1) and f or nil
+                Refresh(); frame.BuildMenu()
+            end)
+        end }
         m[#m + 1] = { "Rename...", function() frame.RenameList(name) end }
         m[#m + 1] = { "Delete...", function() frame.DeleteList(name) end }
         ShowContextMenu(nil, m)
@@ -2147,7 +2164,8 @@ local function CreateMainFrame()
                 b:SetPoint("TOPLEFT", 1 + (row.indent and 18 or 0), y)
                 b:SetPoint("TOPRIGHT", -1, y)
                 b.listName = name
-                b.label:SetText(name .. "  |cff888888(" .. #DB.lists[name].items .. ")|r")
+                local fac = DB.lists[name].factor
+                b.label:SetText(name .. "  |cff888888(" .. #DB.lists[name].items .. ")|r" .. ((fac and fac ~= 1) and (" |cffffd100×" .. fac .. "|r") or ""))
                 local on = DB.selected[name] and true or false
                 b.sel:SetShown(on)
                 b.check.mark:SetShown(on)
@@ -4604,6 +4622,7 @@ end)
         local list = DB.lists[name]
         if not list then return nil end
         local parts, missing = {}, false
+        local f = list.factor or 1
         for _, e in ipairs(list.items) do
           if e.need > 0 then
             local links = {}
@@ -4616,7 +4635,7 @@ end)
                 end
                 links[#links + 1] = l
             end
-            parts[#parts + 1] = e.need .. "x " .. table.concat(links, " or ")
+            parts[#parts + 1] = (e.need * f) .. "x " .. table.concat(links, " or ")
           end
         end
         local safe = name:gsub("|", "/")
@@ -4923,8 +4942,9 @@ SlashCmdList.AREYOUPREPARED = function(msg)
     local missingNames = {}
     for _, entry in ipairs(list.items) do
         local have = GroupCount(entry)
-        if have < entry.need then
-            missingNames[#missingNames + 1] = ("%s %d/%d"):format(ItemName(entry.id), have, entry.need)
+        local need = entry.need * (list.factor or 1)
+        if have < need then
+            missingNames[#missingNames + 1] = ("%s %d/%d"):format(ItemName(entry.id), have, need)
         end
     end
     if #missingNames == 0 then

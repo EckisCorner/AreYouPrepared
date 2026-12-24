@@ -37,6 +37,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Export / Import** (bottom of the sidebar) lets you share a list as a text string.
 - **Recipes:** open your profession window, click into the add field and shift-click a recipe. Enter in *Qty* how many you want to craft and click *Add*: the reagents go on the list in the right amounts.
 - **Need 0** keeps an item on the list without counting it as missing.
+- **Factor:** right-click a list > *Factor* multiplies every Need in it (e.g. ×2 for two raid nights). Your entered values stay; factor 1 restores them. The list name shows the factor.
 - **Presets...** (bottom of the sidebar) opens a library of ready-made lists for every class (leveling and raid). Pick a class, then a preset. Nothing is added until you load a preset; loading adds a copy in its own folder, and addon updates never change lists you loaded.
 
 ## Status
