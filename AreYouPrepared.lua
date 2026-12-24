@@ -2597,7 +2597,7 @@ local function CreateMainFrame()
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Add item")
         GameTooltip:AddLine("Drop an item from your bags here, shift-click an item into this field, or type a name or item ID.", 1, 1, 1, true)
-        GameTooltip:AddLine("Recipe: shift-click a recipe in the profession window into this field. Qty = how many you want to craft; Add puts the reagents on the list.", 0.6, 0.85, 1, true)
+        GameTooltip:AddLine("Recipe: shift-click a recipe in the profession window into this field. Qty = how many you want to craft. Add makes a list for the recipe (folder Recipes) with its reagents; the craft count is the list's factor.", 0.6, 0.85, 1, true)
         GameTooltip:Show()
     end)
     drop:SetScript("OnLeave", GameTooltip_Hide)
@@ -4895,9 +4895,9 @@ end)
     end)
 end)()
 
--- Recipes: shift-click a recipe in the profession window into the add field; Add puts
--- its reagents on the current list (Qty = number of crafts). Reagents with several
--- qualities/variants become one row with alternatives. Optional reagents are skipped.
+-- Recipes: shift-click a recipe in the profession window into the add field; Add makes
+-- a list named after the recipe (folder "Recipes") with the reagents for one craft and
+-- Qty as the list factor. Reagent variants become alternatives; optional ones are skipped.
 ;(function()
     local function RecipeID(text)
         if type(text) ~= "string" then return nil end
@@ -4907,16 +4907,26 @@ end)()
     AH.AddRecipe = function(text, crafts)
         local recipeID = RecipeID(text)
         if not recipeID then return false end
-        local list = CurrentList()
-        if not list then Print("Create a list first."); return true end
         crafts = math.max(1, crafts or 1)
         local ok, sch = pcall(C_TradeSkillUI.GetRecipeSchematic, recipeID, false)
         if not (ok and type(sch) == "table" and type(sch.reagentSlotSchematics) == "table") then
             Print("Couldn't read that recipe. Open the profession window and shift-click the recipe again.")
             return true
         end
+        -- a list for this recipe already exists: craft more of it (raise its factor)
+        for lname, l in pairs(DB.lists) do
+            if l.recipe == recipeID then
+                l.factor = (l.factor or 1) + crafts
+                SelectOnly(lname)
+                Print(("'%s' is now ×%d."):format(lname, l.factor))
+                Refresh(); if frame.BuildMenu then frame.BuildMenu() end
+                return true
+            end
+        end
+        -- otherwise a new list named after the recipe: Need = reagents for ONE craft,
+        -- factor = how many crafts (the list factor in the Total row)
         local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
-        local added = {}
+        local items, names = {}, {}
         for _, slot in ipairs(sch.reagentSlotSchematics) do
             local isBasic = (basic == nil or slot.reagentType == nil or slot.reagentType == basic) and slot.required ~= false
             local ids = {}
@@ -4924,30 +4934,20 @@ end)()
                 if r.itemID and not tContains(ids, r.itemID) then ids[#ids + 1] = r.itemID end
             end
             if isBasic and #ids > 0 and (slot.quantityRequired or 0) > 0 then
-                local amount = slot.quantityRequired * crafts
-                local entry
-                for _, e in ipairs(list.items) do
-                    for _, id in ipairs(ids) do
-                        if e.id == id or tContains(e.subs or {}, id) then entry = e; break end
-                    end
-                    if entry then break end
-                end
-                if entry then
-                    entry.need = entry.need + amount   -- several recipes can share a reagent
-                else
-                    entry = { id = ids[1], need = amount }
-                    if #ids > 1 then entry.subs = { unpack(ids, 2) } end
-                    list.items[#list.items + 1] = entry
-                end
-                added[#added + 1] = amount .. "x " .. ItemName(ids[1])
+                local entry = { id = ids[1], need = slot.quantityRequired }
+                if #ids > 1 then entry.subs = { unpack(ids, 2) } end
+                items[#items + 1] = entry
+                names[#names + 1] = slot.quantityRequired .. "x " .. ItemName(ids[1])
             end
         end
-        if #added == 0 then
-            Print("That recipe needs no reagents.")
-        else
-            Print(("Reagents for %dx %s added to '%s': %s"):format(crafts, sch.name or "recipe", DB.current, table.concat(added, ", ")))
-        end
-        Refresh()
+        if #items == 0 then Print("That recipe needs no reagents."); return true end
+        local base = ((sch.name and sch.name ~= "") and sch.name or ("Recipe " .. recipeID)):gsub("[|;#]", "/")
+        local name, n = base, 2
+        while DB.lists[name] do name = base .. " (" .. n .. ")"; n = n + 1 end   -- never overwrite a list
+        DB.lists[name] = { items = items, recipe = recipeID, group = "Recipes", factor = (crafts ~= 1) and crafts or nil }
+        SelectOnly(name)
+        Print(("New list '%s' (×%d): %s per craft."):format(name, crafts, table.concat(names, ", ")))
+        Refresh(); if frame.BuildMenu then frame.BuildMenu() end
         return true
     end
 end)()
