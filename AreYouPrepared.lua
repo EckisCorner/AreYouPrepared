@@ -3102,6 +3102,7 @@ local function MissingBuffs()
             -- one icon per buff slot: all Well Fed foods share one, so do weapon oils
             local key = info.food and "food" or info.weapon and "weapon" or (info.spellID or info.name)
             if not active then
+                -- only items you carry: no icon when the item (and its alternatives) is not in your bags
                 local use, best = nil, 0
                 for _, id in ipairs(ids) do
                     local c = CountItem(id)
@@ -3109,7 +3110,9 @@ local function MissingBuffs()
                 end
                 local m = { id = use or e.id, count = best, weapon = info.weapon }
                 local prev = seen[key]
-                if not prev then
+                if best == 0 then
+                    -- nothing in the bags: leave it off the bar
+                elseif not prev then
                     out[#out + 1] = m
                     seen[key] = #out
                 elseif out[prev].count == 0 and best > 0 then

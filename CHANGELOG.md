@@ -5,6 +5,7 @@
 - New: **Send list** to another player who has Are You Prepared? too. Right-click a list > Send to <target> or Send to...; the other player gets a prompt and the list is added as a copy when they accept. You see in chat whether they accepted or declined. Also `/ayp send [player] [list]` (no name = your target).
 - New: **reagents from a recipe**. Shift-click a recipe in the profession window into the add field, enter in Qty how many you want to craft and click Add: its reagents go on the current list in the right amounts (reagent variants become alternatives, optional reagents are skipped). Restock then buys what's missing.
 - New: **Need 0**. An item with Need 0 stays on the list but never counts as missing, so nothing restocks it and it isn't posted to chat. Buff items with Need 0 still show on the buff bar.
+- Changed: the buff bar only shows a missing buff when you carry the item (or one of its alternatives) in your bags.
 
 ## 1.5.0
 - New: **Collect** button at the mailbox. Takes the list items you're missing out of your mail (whole stacks, cash-on-delivery mails are skipped) and stops when your bags are full.

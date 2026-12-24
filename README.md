@@ -10,7 +10,7 @@ Made for **WoW Forever**. Download it on [CurseForge](https://www.curseforge.com
 - **Clear status:** green check = enough in your bags, yellow check = your bank and alts have the rest, red cross = still short.
 - **Quick restocking** at the bank, vendor, mailbox and auction house. **Restock** at the auction house buys what's missing at the cheapest price, with a confirmation per item that compares it to the usual and the vendor price.
 - **Tracker:** a small, movable window that shows only what you still need.
-- **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff. Click it to use the item.
+- **Buff bar:** an icon for each missing flask, elixir, food, scroll or weapon oil buff you carry the item for. Click it to use the item.
 - **Alternatives:** mark items as interchangeable, so their stock counts together.
 - **Equipment sets:** add a whole gear set to a list.
 - **Recipes:** shift-click a profession recipe into the add field to put its reagents on a list, multiplied by how many you want to craft.
@@ -62,7 +62,7 @@ A small window that lists only what's still missing.
 - Drag the header to move it, use the corner grip to resize, scroll with the mouse wheel when the list is long, right-click the header to **Lock** or hide it.
 
 ## Buff bar
-Under the tracker, an icon appears for each flask, elixir, buff food, scroll or weapon oil on your list whose buff is **missing**. **Click to use it.**
+Under the tracker, an icon appears for each flask, elixir, buff food, scroll or weapon oil on your list whose buff is **missing**, as long as you carry it in your bags. **Click to use it.**
 - Works in any client language. Common buff items are known; others are learned the first time you use them.
 - Item missing or wrong? **Right-click its row > Show on / Hide from buff bar.**
 - Items with charges (e.g. Wizard Oil): with several in your bags, a click uses the one with the fewest charges left.
