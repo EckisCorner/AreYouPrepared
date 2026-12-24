@@ -3756,7 +3756,30 @@ local function AttachToMail()
     end
     Print(("Attaching %d stack(s)%s%s. Enter a recipient and send."):format(n, TSMMailOpen() and " to TSM's Send tab" or "",
         #plan > n and (" (%d more don't fit, send them in a second mail)"):format(#plan - n) or ""))
-    RunQueue(steps, function() QueueRefresh() end)
+    -- one stack at a time, but go on as soon as the client has taken it (its bag slot is
+    -- locked or empty, or the mail's attachments changed); never wait longer than before
+    local i = 0
+    local function attachedCount()
+        local c = 0
+        for k = 1, (ATTACHMENTS_MAX_SEND or 12) do if GetSendMailItem and GetSendMailItem(k) then c = c + 1 end end
+        return c
+    end
+    local function nextStep()
+        i = i + 1
+        if i > #steps then QueueRefresh(); return end
+        local mv = plan[i]
+        local had = attachedCount()
+        steps[i]()
+        local waited = 0
+        local function wait()
+            waited = waited + 0.05
+            local locked = select(2, SlotInfo(mv.bag, mv.slot))
+            local taken = locked or GetSlotItemID(mv.bag, mv.slot) ~= mv.id or attachedCount() ~= had
+            if (taken and waited >= 0.1) or waited >= 0.25 then nextStep() else C_Timer.After(0.05, wait) end
+        end
+        C_Timer.After(0.05, wait)
+    end
+    nextStep()
 end
 
 local function StashTooltip(self)
@@ -4259,17 +4282,29 @@ end)()
             local p = InboxPlan()[1]
             if not p or steps > 80 then return finish() end
             if not FreeBagSlot() then return finish(("Your bags are full. Took %d stack(s)."):format(taken)) end
+            ClearCountCache()
+            local before = CountItem(p.id)
             TakeInboxItem(p.i, p.a)
             taken = taken + 1
-            -- wait until the attachment has left the mail, then give the bags a moment
+            -- one mail item at a time (the server handles them in order and mail indexes
+            -- shift when a mail empties). Go on as soon as the attachment has left the mail
+            -- AND the bags count it, so the next plan sees the right amount.
             local waited = 0
             local function wait()
-                waited = waited + 0.2
+                waited = waited + 0.05
                 local _, still = GetInboxItem(p.i, p.a)
-                if still == p.id and waited < 3 then C_Timer.After(0.2, wait)
-                else C_Timer.After(0.4, step) end
+                local gone = still ~= p.id
+                local arrived = false
+                if gone then ClearCountCache(); arrived = CountItem(p.id) >= before + p.count end
+                if (gone and arrived) or waited >= 3 then
+                    step()
+                elseif gone and waited >= 1 then
+                    step()   -- left the mail but count lags: don't wait forever
+                else
+                    C_Timer.After(0.05, wait)
+                end
             end
-            C_Timer.After(0.2, wait)
+            C_Timer.After(0.05, wait)
         end
         step()
     end
